@@ -54,6 +54,19 @@ const httpResp = (data: unknown, extra: Record<string, unknown> = {}) => ({
 });
 
 const rowsResp = httpResp([{ id: 1 }]);
+
+const singularBody = (details: string | null, code = 'PGRST116') => ({
+	code,
+	details,
+	hint: null,
+	message: 'Cannot coerce the result to a single JSON object'
+});
+
+/** How the Node transport rejects the 406 PostgREST answers to a single object request. */
+const singularError = (details: string | null, code?: string) => {
+	const data = JSON.stringify(singularBody(details, code));
+	return { statusCode: 406, message: `'${data}'`, data };
+};
 const bearer = (token: string) => `Bearer ${token}`;
 
 const lastReq = () => sendMock.mock.calls[sendMock.mock.calls.length - 1][0];
@@ -329,22 +342,106 @@ describe('3. Reading rows', () => {
 	});
 
 	describe('maybeSingle()', () => {
+		const OBJECT = 'application/vnd.pgrst.object+json';
+
 		it('returns the row when exactly one matches', async () => {
-			sendMock.mockResolvedValueOnce(rowsResp);
+			sendMock.mockResolvedValueOnce(httpResp({ id: 1 }));
 			expect((await admin().from('people').select().maybeSingle()).data).toEqual({ id: 1 });
-			expect(lastReq().headers.Accept).toBeUndefined();
+			expect(lastReq().headers.Accept).toBe(OBJECT);
 		});
 
-		it('returns null data when nothing matches', async () => {
-			sendMock.mockResolvedValueOnce(httpResp([]));
-			expect((await admin().from('people').select().maybeSingle()).data).toBeNull();
-		});
+		it.each(['The result contains 0 rows', 'Results contain 0 rows'])(
+			'returns null data when nothing matches (%s)',
+			async (details) => {
+				sendMock.mockRejectedValueOnce(singularError(details));
+				await expect(admin().from('people').select().maybeSingle()).resolves.toEqual({
+					data: null,
+					error: null,
+					count: null,
+					status: 200,
+					statusText: 'OK'
+				});
+			}
+		);
 
-		it('throws MULTIPLE_ROWS when more than one row matches', async () => {
-			sendMock.mockResolvedValueOnce(httpResp([{ id: 1 }, { id: 2 }]));
+		it.each([
+			'The result contains 2 rows',
+			'Results contain 10 rows, application/vnd.pgrst.object+json requires 1 row'
+		])('throws MULTIPLE_ROWS when more than one row matches (%s)', async (details) => {
+			sendMock.mockRejectedValueOnce(singularError(details));
 			await expect(admin().from('people').select().maybeSingle()).rejects.toMatchObject({
 				code: errCode('MULTIPLE_ROWS')
 			});
+		});
+
+		// the server enforces the single row, so a failed write is rolled back
+		it.each([
+			['insert', (q: any) => q.insert([{ a: 1 }, { a: 2 }])],
+			['upsert', (q: any) => q.upsert([{ a: 1 }, { a: 2 }])],
+			['update', (q: any) => q.update({ a: 1 }).eq('label', 'dup')],
+			['delete', (q: any) => q.delete().eq('label', 'dup')],
+			['delete + select', (q: any) => q.delete().eq('label', 'dup').select('id')],
+			['delete + rollback', (q: any) => q.delete().eq('label', 'dup').rollback()]
+		])('%s asks the server to enforce one row', async (_name, build) => {
+			sendMock.mockRejectedValueOnce(singularError('The result contains 2 rows'));
+			await expect(build(admin().from('qa_dup')).maybeSingle()).rejects.toMatchObject({
+				code: errCode('MULTIPLE_ROWS')
+			});
+			expect(lastReq().headers.Accept).toBe(OBJECT);
+		});
+
+		it('resolves a write that matched no rows', async () => {
+			sendMock.mockRejectedValueOnce(singularError('The result contains 0 rows'));
+			const res = await admin().from('t').delete().eq('id', 1).maybeSingle();
+			expect(res.data).toBeNull();
+		});
+
+		it('reads the error body attached by the browser transport', async () => {
+			const body = singularBody('The result contains 0 rows');
+			sendMock.mockRejectedValueOnce({
+				statusCode: 406,
+				code: 'app/HTTP_ERROR_406',
+				message: body.message,
+				value: body
+			});
+			expect((await admin().from('t').select().maybeSingle()).data).toBeNull();
+		});
+
+		it.each([
+			['unrecognised details', singularError('something else')],
+			['missing details', singularError(null)],
+			['another error code', singularError('The result contains 0 rows', 'PGRST107')]
+		])('rethrows the server error for %s', async (_name, error) => {
+			sendMock.mockRejectedValueOnce(error);
+			await expect(admin().from('t').select().maybeSingle()).rejects.toMatchObject({
+				code: errCode('HTTP_ERROR_406'),
+				statusCode: 406
+			});
+		});
+
+		it('keeps the server error when single() is also used', async () => {
+			sendMock.mockRejectedValueOnce(singularError('The result contains 0 rows'));
+			await expect(admin().from('t').select().single().maybeSingle()).rejects.toMatchObject({
+				code: errCode('HTTP_ERROR_406')
+			});
+		});
+
+		it.each([
+			['csv() before', (q: any) => q.csv().maybeSingle(), 'text/csv'],
+			['csv() after', (q: any) => q.maybeSingle().csv(), 'text/csv'],
+			['geojson() before', (q: any) => q.geojson().maybeSingle(), 'application/geo+json'],
+			['geojson() after', (q: any) => q.maybeSingle().geojson(), 'application/geo+json']
+		])('%s maybeSingle() keeps its Accept header', async (_name, build, accept) => {
+			sendMock.mockResolvedValueOnce(httpResp('{}'));
+			await build(admin().from('t').select());
+			expect(lastReq().headers.Accept).toBe(accept);
+		});
+
+		it('does not change a head request', async () => {
+			sendMock.mockResolvedValueOnce(httpResp(''));
+			const res = await admin().from('t').select('*', { head: true }).maybeSingle();
+			expect(lastReq().headers.Accept).toBeUndefined();
+			expect(res.data).toBeNull();
 		});
 	});
 
@@ -952,10 +1049,40 @@ describe('10. Stored functions (rpc)', () => {
 		expect(lastReq().headers.Accept).toBe('application/vnd.pgrst.object+json');
 	});
 
-	it('maybeSingle() throws MULTIPLE_ROWS when the function returns many rows', async () => {
-		sendMock.mockResolvedValueOnce(httpResp([{ id: 1 }, { id: 2 }]));
-		await expect(admin().rpc('f').maybeSingle()).rejects.toMatchObject({
-			code: errCode('MULTIPLE_ROWS')
+	describe('maybeSingle() is checked after the call, so writes are not rolled back', () => {
+		it.each([
+			['POST', {}],
+			['GET', { get: true }],
+			['HEAD', { head: true }]
+		])('%s sends no single object Accept header', async (method, options) => {
+			sendMock.mockResolvedValueOnce(httpResp(method === 'HEAD' ? '' : []));
+			await admin().rpc('f', {}, options).maybeSingle();
+			expect(lastReq().method).toBe(method);
+			expect(lastReq().headers.Accept).toBeUndefined();
+		});
+
+		it('a writing function that returns no rows resolves with null data', async () => {
+			sendMock.mockResolvedValueOnce(httpResp([]));
+			const res = await admin().rpc('archive_all').maybeSingle();
+			expect(res).toMatchObject({ data: null, error: null, status: 200 });
+			expect(lastReq().headers.Accept).toBeUndefined();
+		});
+
+		it('returns the element of a one row result', async () => {
+			sendMock.mockResolvedValueOnce(rowsResp);
+			expect((await admin().rpc('f').maybeSingle()).data).toEqual({ id: 1 });
+		});
+
+		it('throws MULTIPLE_ROWS when the function returns many rows', async () => {
+			sendMock.mockResolvedValueOnce(httpResp([{ id: 1 }, { id: 2 }]));
+			await expect(admin().rpc('f').maybeSingle()).rejects.toMatchObject({
+				code: errCode('MULTIPLE_ROWS')
+			});
+		});
+
+		it('passes a non-array result through', async () => {
+			sendMock.mockResolvedValueOnce(httpResp('"text"'));
+			expect((await admin().rpc('f').maybeSingle()).data).toBe('text');
 		});
 	});
 

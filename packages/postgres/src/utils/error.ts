@@ -40,11 +40,12 @@ export function toPostgresError(e: unknown): unknown {
 	if (e instanceof CatalystPostgresError || typeof e !== 'object' || e === null) {
 		return e;
 	}
-	const { statusCode, message, code, data } = e as {
+	const { statusCode, message, code, data, value } = e as {
 		statusCode?: number;
 		message?: unknown;
 		code?: unknown;
 		data?: unknown;
+		value?: { code?: unknown };
 	};
 	if (typeof statusCode !== 'number') {
 		return e;
@@ -72,6 +73,10 @@ export function toPostgresError(e: unknown): unknown {
 		} catch {
 			// not a JSON body; try the next form
 		}
+	}
+	// the browser transport attaches the parsed body as `value`; maybeSingle() needs it
+	if (!body && value?.code === 'PGRST116') {
+		body = value as Record<string, unknown>;
 	}
 	const text =
 		typeof body?.message === 'string'

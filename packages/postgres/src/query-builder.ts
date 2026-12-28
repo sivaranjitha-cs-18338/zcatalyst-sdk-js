@@ -173,6 +173,32 @@ const STATUS_TEXT: Record<number, string> = {
 	206: 'Partial Content'
 };
 
+function multipleRows(): CatalystPostgresError {
+	return new CatalystPostgresError(
+		'MULTIPLE_ROWS',
+		'maybeSingle() expects at most one row but the query returned more.'
+	);
+}
+
+/**
+ * Reads the server's refusal of a single object request (`PGRST116`). Returns `true` when no row
+ * matched and throws `MULTIPLE_ROWS` for several; `false` for any other error.
+ */
+function matchedNoRows(e: unknown): boolean {
+	const body = (e as { value?: { code?: unknown; details?: unknown } } | undefined)?.value;
+	if (body?.code !== 'PGRST116' || typeof body.details !== 'string') {
+		return false;
+	}
+	const rows = /(\d+) rows?\b/.exec(body.details)?.[1];
+	if (rows === undefined) {
+		return false;
+	}
+	if (Number(rows) > 1) {
+		throw multipleRows();
+	}
+	return Number(rows) === 0;
+}
+
 /** Joins the `columns` option; it must be an array of column names, not a comma separated string. */
 function columnList(columns: unknown): string {
 	if (!Array.isArray(columns) || columns.some((c) => typeof c !== 'string' || c.trim() === '')) {
@@ -752,7 +778,10 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 
 	/**
 	 * Returns at most one row: the object, or `null` data when no row matches.
-	 * Fails with `MULTIPLE_ROWS` when more than one row is returned.
+	 * Fails with `MULTIPLE_ROWS` when more than one row matches.
+	 * On `from()` the server enforces this and rolls back an insert, update, upsert or delete
+	 * (not together with `csv()`, `geojson()` or a HEAD request).
+	 * On `rpc()` the result is checked after the call, so the function's writes are not rolled back.
 	 */
 	maybeSingle(): PostgresQueryBuilder<T> {
 		this.#maybeSingle = true;
@@ -782,20 +811,32 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 					: 'Content-Profile'
 			] = this.#schema;
 		}
-		if (this.#single) {
+		// Not for rpc(): the server would roll back a function that writes and returns no rows.
+		// Also keeps the csv()/geojson() format; HEAD has no body to read the row count from.
+		const atMostOne =
+			this.#maybeSingle && !this.#single && !this.#rpc && !this.#head && !headers.Accept;
+		if (this.#single || atMostOne) {
 			headers.Accept = 'application/vnd.pgrst.object+json';
 		}
 		const query = this.#params
 			.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
 			.join('&');
 
-		const res = await this.#executor({
-			method: this.#method,
-			table: this.#table,
-			query,
-			headers,
-			body: jsonSafe(this.#body)
-		});
+		let res: IRawPostgresResponse;
+		try {
+			res = await this.#executor({
+				method: this.#method,
+				table: this.#table,
+				query,
+				headers,
+				body: jsonSafe(this.#body)
+			});
+		} catch (e) {
+			if (atMostOne && matchedNoRows(e)) {
+				return { data: null, error: null, count: null, status: 200, statusText: 'OK' };
+			}
+			throw e;
+		}
 
 		let data: unknown = null;
 		if (this.#csv && !this.#head && typeof res.data === 'string' && res.data.length > 0) {
@@ -810,12 +851,9 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 				);
 			}
 		}
-		if (this.#maybeSingle && Array.isArray(data)) {
+		if (this.#maybeSingle && this.#rpc && Array.isArray(data)) {
 			if (data.length > 1) {
-				throw new CatalystPostgresError(
-					'MULTIPLE_ROWS',
-					'maybeSingle() expects at most one row but the query returned more.'
-				);
+				throw multipleRows();
 			}
 			data = data.length === 1 ? data[0] : null;
 		}
