@@ -360,11 +360,9 @@ async function _request(
 				response.data = responseBuffer.toString();
 				response.buffer = responseBuffer;
 			} catch (err) {
-				if (req.destroyed || (config.abortSignal && config.abortSignal.aborted)) {
-					req.destroy();
-					return;
-				}
-				reject(err);
+				// the body was cut off; the request may already be marked destroyed, so always settle
+				req.destroy();
+				return reject(err);
 			}
 			_finalizeRequest(resolve, reject, response);
 		});
