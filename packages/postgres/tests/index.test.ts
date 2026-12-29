@@ -342,6 +342,69 @@ it('still sends or() with a referencedTable on a read', async () => {
 	expect(queryOf(lastReq()).get('child.or')).toBe('(id.eq.1)');
 });
 
+describe('Filters on columns named like query keywords', () => {
+	const keys = async (call: (pg: Postgres) => PromiseLike<unknown>) => {
+		queueToken();
+		await call(admin());
+		return [...queryOf(lastReq()).keys()].filter((k) => k !== 'select');
+	};
+
+	it.each(['limit', 'offset', 'select', 'order', 'columns', 'on_conflict', 'and', 'or'])(
+		'quotes %s in every column filter',
+		async (name) => {
+			const sent = await keys((pg) =>
+				pg
+					.from('t')
+					.select()
+					.eq(name, 1)
+					.in(name, [1])
+					.notIn(name, [1])
+					.is(name, null)
+					.not(name, 'eq', 1)
+					.match({ [name]: 1 })
+					.textSearch(name, 'x')
+					.filter(name, 'gt', 1)
+			);
+			expect(sent).toEqual(Array(8).fill(`"${name}"`));
+		}
+	);
+
+	it.each([
+		['child.limit', 'child."limit"'],
+		['a.child.order', 'a.child."order"'],
+		['limit->>a', '"limit"->>a'],
+		['limit->a->>b', '"limit"->a->>b'],
+		['child.limit->>a', 'child."limit"->>a'],
+		['data->>a.limit', 'data->>"a.limit"'],
+		['data->x->>a.or', 'data->x->>"a.or"'],
+		['data->>"a.limit"', 'data->>"a.limit"'],
+		['data->>limit', 'data->>limit'],
+		['"a.or->b"', '"a.or->b"'],
+		['"a->b".limit', '"a->b"."limit"'],
+		['"limit"', '"limit"'],
+		['limited', 'limited'],
+		['user-limit', 'user-limit']
+	])('sends %s as %s', async (column, key) => {
+		expect(await keys((pg) => pg.from('t').select().eq(column, 1))).toEqual([key]);
+	});
+
+	it('keeps a filter on limit beside limit()', async () => {
+		queueToken();
+		await admin().from('t').select().eq('limit', 5).limit(10);
+		expect(queryOf(lastReq()).get('"limit"')).toBe('eq.5');
+		expect(queryOf(lastReq()).get('limit')).toBe('10');
+	});
+
+	it.each([
+		['update', (pg: Postgres) => pg.from('t').update({ a: 1 }).eq('limit', 2)],
+		['delete', (pg: Postgres) => pg.from('t').delete().eq('limit', 2)]
+	])('%s carries the quoted filter', async (_name, call) => {
+		queueToken();
+		await call(admin());
+		expect(queryOf(lastReq()).get('"limit"')).toBe('eq.2');
+	});
+});
+
 describe('NULL in array literals', () => {
 	const sent = async (call: (pg: Postgres) => PromiseLike<unknown>, key = 'tags') => {
 		queueToken();

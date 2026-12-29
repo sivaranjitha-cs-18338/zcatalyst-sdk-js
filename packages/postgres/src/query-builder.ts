@@ -95,6 +95,45 @@ function isEmbeddedColumn(column: string): boolean {
 		.includes('.');
 }
 
+// Query parameter names the Data API keeps for itself, and `and`/`or`, which it reads as logic trees.
+const RESERVED_COLUMNS = new Set([
+	'limit',
+	'offset',
+	'select',
+	'order',
+	'columns',
+	'on_conflict',
+	'and',
+	'or'
+]);
+// a quoted name, a JSON arrow, a dot, or a run of anything else
+const KEY_TOKEN = /"(?:\\.|[^"\\])*"|->>?|\.|(?:(?!->)[^".])+|"/g;
+
+/**
+ * The query parameter key for a column filter. A column whose name the Data API would read as a
+ * keyword is double quoted, otherwise the filter is silently ignored.
+ */
+function filterKey(column: string): string {
+	const tokens: Array<string> = column.match(KEY_TOKEN) ?? [];
+	const isArrow = (token: string) => token === '->' || token === '->>';
+	const arrow = tokens.findIndex(isArrow);
+	const end = arrow === -1 ? tokens.length : arrow;
+	// the column is the last dot segment before any JSON path; earlier segments name embedded tables
+	const start = tokens.lastIndexOf('.', end - 1) + 1;
+	if (end - start === 1 && RESERVED_COLUMNS.has(tokens[start])) {
+		tokens[start] = `"${tokens[start]}"`;
+	}
+	if (arrow !== -1) {
+		// a last JSON key such as `a.limit` makes the whole parameter look reserved
+		const last = tokens.reduce((at, token, i) => (isArrow(token) ? i : at), arrow) + 1;
+		const key = tokens.slice(last).join('');
+		if (!key.startsWith('"') && /\.(limit|offset|order|and|or)$/.test(key)) {
+			tokens.splice(last, tokens.length - last, `"${key}"`);
+		}
+	}
+	return tokens.join('');
+}
+
 function quote(value: unknown): string {
 	const str = scalar(value);
 	return str === '' || RESERVED.test(str)
@@ -520,7 +559,10 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 		assertColumn(column);
 		assertOperator(operator);
 		this.#hasFilter ||= !isEmbeddedColumn(column);
-		this.#params.push([column, `${operator}.${formatOperatorValue(operator, value)}`]);
+		this.#params.push([
+			filterKey(column),
+			`${operator}.${formatOperatorValue(operator, value)}`
+		]);
 		return this;
 	}
 
@@ -574,7 +616,7 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 			throw invalid('The value provided for values must be an array.', values);
 		}
 		this.#hasFilter ||= !isEmbeddedColumn(column);
-		this.#params.push([column, `in.(${[...new Set(values)].map(quote).join(',')})`]);
+		this.#params.push([filterKey(column), `in.(${[...new Set(values)].map(quote).join(',')})`]);
 		return this;
 	}
 	/** column NOT IN (values) */
@@ -657,7 +699,10 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 		const ops = { plain: 'plfts', phrase: 'phfts', websearch: 'wfts' };
 		const op = options.type ? ops[options.type] : 'fts';
 		this.#hasFilter ||= !isEmbeddedColumn(column);
-		this.#params.push([column, `${op}${options.config ? `(${options.config})` : ''}.${query}`]);
+		this.#params.push([
+			filterKey(column),
+			`${op}${options.config ? `(${options.config})` : ''}.${query}`
+		]);
 		return this;
 	}
 	/** Equality filter for every key of the object. */
