@@ -36,7 +36,7 @@ await pg.from('people').update({ category: 'child' }).lt('age', 13);
 await pg.from('people').delete().eq('id', 1);
 ```
 
-Filters: `eq neq gt gte lt lte like ilike is isDistinct in regexMatch regexIMatch contains containedBy overlaps textSearch match not or filter`.
+Filters: `eq neq gt gte lt lte like ilike is isDistinct in regexMatch regexIMatch contains containedBy overlaps textSearch match not or filter`. A `null` value is refused (`INVALID_ARGUMENT`) by every filter except `is`, and inside `in` lists: use `is(column, null)` or `not(column, 'is', null)`.
 Modifiers: `order limit range single maybeSingle` (`maybeSingle` returns `null` data for no row and fails with `MULTIPLE_ROWS` for more than one).
 
 Stored functions: `await pg.rpc('add_them', { a: 1, b: 2 })`; pass `{ get: true }` (or `head`, `count`) as the third argument for read-only calls. The result supports the same filters and modifiers. Table routes are `https://<domain>/<table>`, as in PostgREST.

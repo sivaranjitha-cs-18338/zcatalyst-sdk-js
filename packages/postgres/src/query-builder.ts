@@ -55,6 +55,23 @@ function invalid(message: string, value?: unknown): CatalystPostgresError {
 	return new CatalystPostgresError('INVALID_ARGUMENT', message, value);
 }
 
+// PostgREST reads `null` in a filter as the text "null", never as SQL NULL; only `is` compares with NULL.
+function assertNotNull(column: string, operator: string, value: unknown): void {
+	const name = operator.replace(/^not\./, '').replace(/\(.*$/, '');
+	if (value === null && name !== 'is') {
+		throw invalid(
+			`The filter "${operator}" on ${column} cannot compare with null. Use is(column, null) or not(column, 'is', null).`,
+			value
+		);
+	}
+	if (name === 'in' && Array.isArray(value) && value.includes(null)) {
+		throw invalid(
+			`The list for ${column} cannot contain null. Use is(column, null), or or() with \`column.is.null,column.in.(...)\`.`,
+			value
+		);
+	}
+}
+
 // a column name cannot start with punctuation such as `[`, `(` or `,`
 const BAD_COLUMN_START = /^[\s[\]{}()<>,.;:&=?#!*+\-/\\|^~@%'`]/;
 
@@ -558,6 +575,7 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 	): PostgresQueryBuilder<T> {
 		assertColumn(column);
 		assertOperator(operator);
+		assertNotNull(column, operator, value);
 		this.#hasFilter ||= !isEmbeddedColumn(column);
 		this.#params.push([
 			filterKey(column),
@@ -615,6 +633,7 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 		if (!Array.isArray(values)) {
 			throw invalid('The value provided for values must be an array.', values);
 		}
+		assertNotNull(column, 'in', values);
 		this.#hasFilter ||= !isEmbeddedColumn(column);
 		this.#params.push([filterKey(column), `in.(${[...new Set(values)].map(quote).join(',')})`]);
 		return this;
@@ -707,7 +726,16 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 	}
 	/** Equality filter for every key of the object. */
 	match(query: Record<string, FilterValue>): PostgresQueryBuilder<T> {
-		Object.entries(query).forEach(([column, value]) => this.eq(column, value));
+		// all or nothing: a refused key must not leave the earlier keys as a broader filter
+		const length = this.#params.length;
+		const hasFilter = this.#hasFilter;
+		try {
+			Object.entries(query).forEach(([column, value]) => this.eq(column, value));
+		} catch (error) {
+			this.#params.length = length;
+			this.#hasFilter = hasFilter;
+			throw error;
+		}
 		return this;
 	}
 	/** Negates a filter, e.g. `not('age', 'lt', 18)`. */

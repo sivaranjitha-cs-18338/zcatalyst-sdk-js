@@ -9,6 +9,7 @@ import { CONSTANTS } from '@zcatalyst/utils';
 
 import { CatalystPostgresError, IPostgresResponse, Postgres } from '../src';
 import { Postgres as UserPostgres } from '../src/postgres';
+import { PostgresQueryBuilder } from '../src/query-builder';
 
 const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url');
 const ANON_JWT = `${b64({ alg: 'HS256' })}.${b64({ role: 'anon' })}.sig_-1`;
@@ -2097,4 +2098,60 @@ describe('anonToken validation', () => {
 			expect(sendMock).not.toHaveBeenCalled();
 		}
 	);
+});
+
+describe('null in filters', () => {
+	const request = jest.fn();
+	const from = () => new PostgresQueryBuilder(request, 't');
+	const sent = async (call: (pg: Postgres) => PromiseLike<unknown>) => {
+		queueToken();
+		await call(admin());
+		return queryOf(lastReq()).get('c');
+	};
+
+	it.each([
+		['eq', (q: any) => q.eq('c', null)],
+		['neq', (q: any) => q.neq('c', null)],
+		['gt', (q: any) => q.gt('c', null)],
+		['gte', (q: any) => q.gte('c', null)],
+		['lt', (q: any) => q.lt('c', null)],
+		['lte', (q: any) => q.lte('c', null)],
+		['like', (q: any) => q.like('c', null)],
+		['ilike', (q: any) => q.ilike('c', null)],
+		['isDistinct', (q: any) => q.isDistinct('c', null)],
+		['contains', (q: any) => q.contains('c', null)],
+		['match', (q: any) => q.match({ a: 1, c: null })],
+		['not', (q: any) => q.not('c', 'eq', null)],
+		['filter', (q: any) => q.filter('c', 'like(any)', null)],
+		['in', (q: any) => q.in('c', ['a', null])],
+		['notIn', (q: any) => q.notIn('c', [null])],
+		['filter in', (q: any) => q.filter('c', 'not.in', ['a', null])]
+	])('%s refuses null and points to is()', (_name, apply) => {
+		expect(() => apply(from())).toThrow(
+			expect.objectContaining({
+				code: 'app/INVALID_ARGUMENT',
+				message: expect.stringContaining('is(column, null)')
+			})
+		);
+		expect(request).not.toHaveBeenCalled();
+	});
+
+	it('does not count a refused filter as the filter a delete needs', async () => {
+		const q = from().delete();
+		expect(() => q.eq('c', null)).toThrow();
+		await expect(Promise.resolve(q)).rejects.toMatchObject({ code: 'app/INVALID_OPERATION' });
+	});
+
+	it('adds no filter at all when match() refuses one key', async () => {
+		const q = from().delete();
+		expect(() => q.match({ tenant: 1, c: null })).toThrow();
+		await expect(Promise.resolve(q)).rejects.toMatchObject({ code: 'app/INVALID_OPERATION' });
+		expect(request).not.toHaveBeenCalled();
+	});
+
+	it('still sends is null, not is null and the string "null"', async () => {
+		expect(await sent((pg) => pg.from('t').select().is('c', null))).toBe('is.null');
+		expect(await sent((pg) => pg.from('t').select().not('c', 'is', null))).toBe('not.is.null');
+		expect(await sent((pg) => pg.from('t').select().eq('c', 'null'))).toBe('eq.null');
+	});
 });
