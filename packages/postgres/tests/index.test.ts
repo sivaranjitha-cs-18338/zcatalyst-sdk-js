@@ -306,6 +306,23 @@ describe('NULL in array literals', () => {
 	});
 });
 
+describe('Resending writes', () => {
+	it.each([
+		['select', (pg: Postgres) => pg.from('t').select(), false],
+		['head', (pg: Postgres) => pg.from('t').select('*', { head: true, count: 'exact' }), false],
+		['get rpc', (pg: Postgres) => pg.rpc('f', {}, { get: true }), false],
+		['insert', (pg: Postgres) => pg.from('t').insert({ a: 1 }), true],
+		['upsert', (pg: Postgres) => pg.from('t').upsert({ a: 1 }), true],
+		['update', (pg: Postgres) => pg.from('t').update({ a: 1 }).eq('id', 1), true],
+		['delete', (pg: Postgres) => pg.from('t').delete().eq('id', 1), true],
+		['post rpc', (pg: Postgres) => pg.rpc('f'), true]
+	])('%s', async (_name, call, noResend) => {
+		queueToken();
+		await call(admin());
+		expect(lastReq().noResend).toBe(noResend);
+	});
+});
+
 describe('3. Reading rows', () => {
 	beforeEach(() => {
 		sendMock.mockResolvedValueOnce(tokenResp());

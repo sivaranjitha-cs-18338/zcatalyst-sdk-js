@@ -80,4 +80,6 @@ export interface IRequestConfig {
 	abortSignal?: AbortSignal;
 	expecting?: ResponseType;
 	retry?: boolean;
+	/** Send the request once: do not resend it after a connection error (for writes). */
+	noResend?: boolean;
 }

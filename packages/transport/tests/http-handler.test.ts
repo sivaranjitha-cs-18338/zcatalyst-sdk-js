@@ -575,3 +575,55 @@ describe('Request Type Handling', () => {
 		expect(request.type).toBe(RequestType.JSON);
 	});
 });
+
+describe('resending after a connection error', () => {
+	const https = require('https');
+
+	// the resend path builds a new agent, which the module mock above does not provide
+	beforeAll(() => {
+		https.Agent = jest.fn();
+	});
+	afterAll(() => {
+		delete https.Agent;
+	});
+
+	// every request fails with a dropped connection
+	const dropping = () => {
+		const handlers: Record<string, Function> = {};
+		return {
+			method: 'POST',
+			protocol: 'https:',
+			host: 'example.com',
+			path: '/t',
+			on: (event: string, cb: Function) => {
+				handlers[event] = cb;
+			},
+			write: jest.fn(),
+			end: () => setImmediate(() => handlers.error(new Error('socket hang up')))
+		};
+	};
+
+	const send = async (extra: Partial<IRequestConfig>) => {
+		(https.request as jest.Mock).mockClear().mockImplementation(dropping);
+		await expect(
+			new HttpClient().send({
+				method: 'POST',
+				url: 'https://example.com/t',
+				type: RequestType.JSON,
+				data: { a: 1 },
+				service: CatalystService.EXTERNAL,
+				auth: false,
+				...extra
+			})
+		).rejects.toThrow('socket hang up');
+		return (https.request as jest.Mock).mock.calls.length;
+	};
+
+	it('sends a request marked noResend once', async () => {
+		expect(await send({ noResend: true })).toBe(1);
+	});
+
+	it('still resends other requests', async () => {
+		expect(await send({})).toBeGreaterThan(1);
+	});
+});

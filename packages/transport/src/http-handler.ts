@@ -380,7 +380,7 @@ async function _request(
 			LOGGER.debug(
 				`<<< HTTP REQUEST ERROR : ${inspect(err)} : ${Date.now() - startTimeStamp} ms`
 			);
-			if (req.destroyed || config.type === RequestType.RAW) {
+			if (req.destroyed || config.type === RequestType.RAW || config.noResend) {
 				return reject(err);
 			}
 			retryRequest(err);

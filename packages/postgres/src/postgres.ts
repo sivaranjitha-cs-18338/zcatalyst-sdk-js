@@ -276,7 +276,9 @@ export class Postgres implements Component {
 				...(req.asString ? { expecting: ResponseType.STRING } : {}),
 				service: CatalystService.EXTERNAL,
 				auth: false,
-				track: true
+				track: true,
+				// a write whose answer was lost may have committed; only reads are safe to resend
+				noResend: req.method !== REQ_METHOD.get && req.method !== REQ_METHOD.head
 			};
 			return this.requester.send(request);
 		};
