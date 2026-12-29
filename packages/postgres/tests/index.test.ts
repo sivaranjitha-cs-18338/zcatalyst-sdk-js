@@ -2203,3 +2203,32 @@ describe('writes filtered only by an empty list', () => {
 		expect(queryOf(lastReq()).get('c')).toBeTruthy();
 	});
 });
+
+describe('rpc() get/head arguments named like query settings', () => {
+	const names = ['limit', 'offset', 'select', 'order', 'columns', 'on_conflict', 'and', 'or'];
+	const args = Object.fromEntries(names.map((n) => [n, 1]));
+
+	it.each(['get', 'head'])('%s quotes them and keeps the settings', async (mode) => {
+		queueToken();
+		await admin()
+			.rpc('f', { ...args, limited: 2 }, { [mode]: true })
+			.select('id')
+			.order('id')
+			.range(0, 1);
+		const query = queryOf(lastReq());
+		for (const n of names) {
+			expect(query.get(`"${n}"`)).toBe('1');
+		}
+		expect(query.get('limited')).toBe('2');
+		expect(query.get('select')).toBe('id');
+		expect(query.get('order')).toBe('id.asc');
+		expect(query.get('limit')).toBe('2');
+		expect(query.get('offset')).toBe('0');
+	});
+
+	it('POST sends the names unchanged in the body', async () => {
+		queueToken();
+		await admin().rpc('f', args);
+		expect(lastReq().data).toEqual(args);
+	});
+});

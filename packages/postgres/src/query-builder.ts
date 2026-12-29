@@ -406,7 +406,11 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 					);
 				}
 				if (value !== undefined) {
-					this.#params.push([key, formatValue(value as FilterValue)]);
+					// quoted so that an argument named like a query setting is not read or overwritten as one
+					this.#params.push([
+						RESERVED_COLUMNS.has(key) ? `"${key}"` : key,
+						formatValue(value as FilterValue)
+					]);
 				}
 			}
 		} else {
