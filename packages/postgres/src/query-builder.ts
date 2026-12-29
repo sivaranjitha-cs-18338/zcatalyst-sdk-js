@@ -87,6 +87,14 @@ function assertValues(values: unknown, name: string, allowArray: boolean): void 
 	}
 }
 
+// `child.col` filters an embedded table; a dot inside a quoted name or a JSON path key does not.
+function isEmbeddedColumn(column: string): boolean {
+	return column
+		.replace(/"(?:\\.|[^"\\])*"/g, '')
+		.split('->')[0]
+		.includes('.');
+}
+
 function quote(value: unknown): string {
 	const str = scalar(value);
 	return str === '' || RESERVED.test(str)
@@ -256,6 +264,7 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 	#prefer: Record<string, string> = {};
 	#body?: unknown;
 	#hasFilter = false;
+	#hasEmbeddedOr = false;
 	#isMutation = false;
 	#head = false;
 	#single = false;
@@ -510,7 +519,7 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 	): PostgresQueryBuilder<T> {
 		assertColumn(column);
 		assertOperator(operator);
-		this.#hasFilter = true;
+		this.#hasFilter ||= !isEmbeddedColumn(column);
 		this.#params.push([column, `${operator}.${formatOperatorValue(operator, value)}`]);
 		return this;
 	}
@@ -564,7 +573,7 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 		if (!Array.isArray(values)) {
 			throw invalid('The value provided for values must be an array.', values);
 		}
-		this.#hasFilter = true;
+		this.#hasFilter ||= !isEmbeddedColumn(column);
 		this.#params.push([column, `in.(${[...new Set(values)].map(quote).join(',')})`]);
 		return this;
 	}
@@ -647,7 +656,7 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 		}
 		const ops = { plain: 'plfts', phrase: 'phfts', websearch: 'wfts' };
 		const op = options.type ? ops[options.type] : 'fts';
-		this.#hasFilter = true;
+		this.#hasFilter ||= !isEmbeddedColumn(column);
 		this.#params.push([column, `${op}${options.config ? `(${options.config})` : ''}.${query}`]);
 		return this;
 	}
@@ -674,7 +683,8 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 			throw invalid('The value provided for filters must be a non-empty string.', filters);
 		}
 		const ref = options.referencedTable ?? options.foreignTable;
-		this.#hasFilter = true;
+		this.#hasFilter ||= !ref;
+		this.#hasEmbeddedOr ||= !!ref;
 		this.#params.push([ref ? `${ref}.or` : 'or', `(${filters})`]);
 		return this;
 	}
@@ -801,10 +811,17 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 
 	/** Sends the request. Called automatically when the builder is awaited. */
 	async execute(): Promise<IPostgresResponse<T>> {
+		// on a write the server applies it to the written table's columns, not the embedded table's
+		if (this.#isMutation && this.#method !== 'POST' && this.#hasEmbeddedOr) {
+			throw new CatalystPostgresError(
+				'INVALID_OPERATION',
+				`${this.#method === 'PATCH' ? 'update' : 'delete'}() does not accept or() with a referencedTable; filters on embedded tables do not limit a write.`
+			);
+		}
 		if (this.#isMutation && this.#method !== 'POST' && !this.#hasFilter) {
 			throw new CatalystPostgresError(
 				'INVALID_OPERATION',
-				`${this.#method === 'PATCH' ? 'update' : 'delete'}() requires at least one filter to avoid changing every row.`
+				`${this.#method === 'PATCH' ? 'update' : 'delete'}() requires at least one filter on the table being written; filters on embedded tables do not limit a write.`
 			);
 		}
 		const headers = { ...this.#headers };

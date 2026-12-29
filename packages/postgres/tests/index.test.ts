@@ -273,6 +273,75 @@ describe('2. Configuration', () => {
 // 3. Reading rows
 // ---------------------------------------------------------------------------
 
+describe('Writes filtered on an embedded table', () => {
+	type Write = ReturnType<ReturnType<Postgres['from']>['delete']>;
+	const writes: Array<[string, (pg: Postgres) => Write]> = [
+		['update', (pg) => pg.from('t').update({ a: 1 })],
+		['delete', (pg) => pg.from('t').delete()]
+	];
+	const refused: Array<[string, (q: Write) => Write]> = [
+		['eq', (q) => q.eq('child.id', 1)],
+		['in', (q) => q.in('child.id', [1])],
+		['not', (q) => q.not('child.id', 'eq', 1)],
+		['match', (q) => q.match({ 'child.id': 1 })],
+		['textSearch', (q) => q.textSearch('child.body', 'x')],
+		['or', (q) => q.or('id.eq.1', { referencedTable: 'child' })],
+		['quoted column', (q) => q.eq('child."a.b"', 1)],
+		['JSON path', (q) => q.eq('child.data->>key', 1)]
+	];
+	const sent: Array<[string, (q: Write) => Write]> = [
+		['embedded and top-level', (q) => q.eq('child.id', 1).eq('id', 1)],
+		['top-level then embedded', (q) => q.eq('id', 1).eq('child.id', 1)],
+		['quoted dotted name', (q) => q.eq('"a.b"', 1)],
+		['JSON path with a dotted key', (q) => q.eq('data->>"a.b"', 1)],
+		['or', (q) => q.or('id.eq.1,id.eq.2')]
+	];
+
+	describe.each(writes)('%s', (_name, write) => {
+		it.each(refused)('is refused with an embedded %s filter only', async (_filter, apply) => {
+			queueToken();
+			await expect(apply(write(admin())).execute()).rejects.toMatchObject({
+				errorInfo: {
+					code: errCode('INVALID_OPERATION'),
+					message: expect.stringContaining('embedded tables do not limit a write')
+				}
+			});
+			expect(sendMock).not.toHaveBeenCalled();
+		});
+
+		it.each(['referencedTable', 'foreignTable'])(
+			'refuses or() with a %s beside a top-level filter',
+			async (option) => {
+				queueToken();
+				const query = write(admin())
+					.eq('id', 1)
+					.or('id.eq.2', { [option]: 'child' });
+				await expect(query.execute()).rejects.toMatchObject({
+					errorInfo: {
+						code: errCode('INVALID_OPERATION'),
+						message: expect.stringContaining(
+							'does not accept or() with a referencedTable'
+						)
+					}
+				});
+				expect(sendMock).not.toHaveBeenCalled();
+			}
+		);
+
+		it.each(sent)('is sent with %s filters', async (_filter, apply) => {
+			queueToken();
+			await apply(write(admin()));
+			expect(sendMock).toHaveBeenCalledTimes(2);
+		});
+	});
+});
+
+it('still sends or() with a referencedTable on a read', async () => {
+	queueToken();
+	await admin().from('t').select('*,child(*)').or('id.eq.1', { referencedTable: 'child' });
+	expect(queryOf(lastReq()).get('child.or')).toBe('(id.eq.1)');
+});
+
 describe('NULL in array literals', () => {
 	const sent = async (call: (pg: Postgres) => PromiseLike<unknown>, key = 'tags') => {
 		queueToken();
