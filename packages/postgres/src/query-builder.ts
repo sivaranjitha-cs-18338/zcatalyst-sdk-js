@@ -175,6 +175,25 @@ function formatOperatorValue(operator: string, value: FilterValue): string {
 	return formatValue(value);
 }
 
+// True when the empty list or object makes the filter match every (non-null) row, e.g. `not.in.()`.
+function matchesEverything(operator: string, formatted: string): boolean {
+	// PostgREST reads `("")` as an empty list too
+	if (!/^\(\s*(""\s*)?\)$|^\{\s*\}$/.test(formatted)) {
+		return false;
+	}
+	const negated = operator.startsWith('not.');
+	const name = operator.slice(negated ? 4 : 0);
+	// "all of nothing" is true and "any of nothing" is false
+	if (name.endsWith('(all)')) {
+		return !negated;
+	}
+	if (name.endsWith('(any)')) {
+		return negated;
+	}
+	// `not.cs.{}` matches every jsonb array and scalar
+	return name === 'cs' || (negated && (name === 'in' || name === 'ov'));
+}
+
 // Converts a single value to its PostgREST text form; rejects values that have none.
 function scalar(value: unknown): string {
 	if (value instanceof Date) {
@@ -576,11 +595,9 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 		assertColumn(column);
 		assertOperator(operator);
 		assertNotNull(column, operator, value);
-		this.#hasFilter ||= !isEmbeddedColumn(column);
-		this.#params.push([
-			filterKey(column),
-			`${operator}.${formatOperatorValue(operator, value)}`
-		]);
+		const formatted = formatOperatorValue(operator, value);
+		this.#hasFilter ||= !isEmbeddedColumn(column) && !matchesEverything(operator, formatted);
+		this.#params.push([filterKey(column), `${operator}.${formatted}`]);
 		return this;
 	}
 
@@ -894,7 +911,7 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 		if (this.#isMutation && this.#method !== 'POST' && !this.#hasFilter) {
 			throw new CatalystPostgresError(
 				'INVALID_OPERATION',
-				`${this.#method === 'PATCH' ? 'update' : 'delete'}() requires at least one filter on the table being written; filters on embedded tables do not limit a write.`
+				`${this.#method === 'PATCH' ? 'update' : 'delete'}() requires at least one filter on the table being written; filters on embedded tables do not limit a write. Neither does a filter that an empty list makes match everything.`
 			);
 		}
 		const headers = { ...this.#headers };

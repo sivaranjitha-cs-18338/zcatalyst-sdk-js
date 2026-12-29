@@ -2155,3 +2155,51 @@ describe('null in filters', () => {
 		expect(await sent((pg) => pg.from('t').select().eq('c', 'null'))).toBe('eq.null');
 	});
 });
+
+describe('writes filtered only by an empty list', () => {
+	const request = jest.fn();
+	const from = () => new PostgresQueryBuilder(request, 't');
+
+	const everything: Array<[string, (q: any) => any]> = [
+		['notIn', (q) => q.notIn('c', [])],
+		['not in', (q) => q.not('c', 'in', [])],
+		['not.in raw', (q) => q.filter('c', 'not.in', '()')],
+		['likeAllOf', (q) => q.likeAllOf('c', [])],
+		['ilikeAllOf', (q) => q.ilikeAllOf('c', [])],
+		['not.like(any)', (q) => q.filter('c', 'not.like(any)', [])],
+		['eq(all)', (q) => q.filter('c', 'eq(all)', [])],
+		['contains []', (q) => q.contains('c', [])],
+		['contains {}', (q) => q.contains('c', {})],
+		['not overlaps', (q) => q.not('c', 'ov', [])],
+		['notIn [""]', (q) => q.notIn('c', [''])],
+		['not.in spaced', (q) => q.filter('c', 'not.in', '( )')],
+		['contains spaced', (q) => q.filter('c', 'cs', '{ }')],
+		['not contains', (q) => q.not('c', 'cs', [])]
+	];
+
+	describe.each(['update', 'delete'])('%s()', (method) => {
+		const write = () => (method === 'update' ? from().update({ a: 1 }) : from().delete());
+
+		it.each(everything)('refuses %s as the only filter', async (_name, apply) => {
+			await expect(Promise.resolve(apply(write()))).rejects.toMatchObject({
+				code: 'app/INVALID_OPERATION'
+			});
+			expect(request).not.toHaveBeenCalled();
+		});
+	});
+
+	it.each([
+		['with another filter', (pg: Postgres) => pg.from('t').delete().eq('id', 1).notIn('c', [])],
+		['in []', (pg: Postgres) => pg.from('t').delete().in('c', [])],
+		['likeAnyOf []', (pg: Postgres) => pg.from('t').delete().likeAnyOf('c', [])],
+		['notIn with values', (pg: Postgres) => pg.from('t').delete().notIn('c', [1])],
+		['notIn blank and value', (pg: Postgres) => pg.from('t').delete().notIn('c', ['', 'a'])],
+		['notIn a space', (pg: Postgres) => pg.from('t').delete().notIn('c', [' '])],
+		['eq []', (pg: Postgres) => pg.from('t').delete().eq('c', [])],
+		['a read', (pg: Postgres) => pg.from('t').select().notIn('c', [])]
+	])('still sends %s', async (_name, call) => {
+		queueToken();
+		await call(admin());
+		expect(queryOf(lastReq()).get('c')).toBeTruthy();
+	});
+});
