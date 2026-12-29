@@ -2174,7 +2174,25 @@ describe('writes filtered only by an empty list', () => {
 		['notIn [""]', (q) => q.notIn('c', [''])],
 		['not.in spaced', (q) => q.filter('c', 'not.in', '( )')],
 		['contains spaced', (q) => q.filter('c', 'cs', '{ }')],
-		['not contains', (q) => q.not('c', 'cs', [])]
+		['not contains', (q) => q.not('c', 'cs', [])],
+		['neq []', (q) => q.neq('c', [])],
+		['neq {}', (q) => q.neq('c', {})],
+		['not containedBy', (q) => q.not('c', 'cd', [])],
+		['not.like(all)', (q) => q.filter('c', 'not.like(all)', [])],
+		['or not.in ()', (q) => q.or('c.not.in.()')],
+		['or not.in ("")', (q) => q.or('a.eq.1,c.not.in.("")')],
+		['or cs {}', (q) => q.or('c.cs.{}')],
+		['or nested', (q) => q.or('and(a.eq.1,c.not.in.( ))')],
+		['eq []', (q) => q.eq('c', [])],
+		['containedBy []', (q) => q.containedBy('c', [])],
+		['isDistinct []', (q) => q.isDistinct('c', [])],
+		['not eq []', (q) => q.not('c', 'eq', [])],
+		['gt []', (q) => q.gt('c', [])],
+		['gte {}', (q) => q.gte('c', {})],
+		['not lt []', (q) => q.not('c', 'lt', [])],
+		['match []', (q) => q.match({ c: [] })],
+		['not in []', (q) => q.not('c', 'ov', '{}')],
+		['textSearch ()', (q) => q.textSearch('c', '()')]
 	];
 
 	describe.each(['update', 'delete'])('%s()', (method) => {
@@ -2195,12 +2213,28 @@ describe('writes filtered only by an empty list', () => {
 		['notIn with values', (pg: Postgres) => pg.from('t').delete().notIn('c', [1])],
 		['notIn blank and value', (pg: Postgres) => pg.from('t').delete().notIn('c', ['', 'a'])],
 		['notIn a space', (pg: Postgres) => pg.from('t').delete().notIn('c', [' '])],
-		['eq []', (pg: Postgres) => pg.from('t').delete().eq('c', [])],
+		['overlaps []', (pg: Postgres) => pg.from('t').delete().overlaps('c', [])],
+		['eq [] beside a filter', (pg: Postgres) => pg.from('t').delete().eq('id', 1).eq('c', [])],
+		['neq with values', (pg: Postgres) => pg.from('t').delete().neq('c', ['a'])],
+		[
+			'or with values',
+			(pg: Postgres) => pg.from('t').delete().eq('c', 1).or('a.in.(1),b.eq.2')
+		],
+		[
+			'an empty or() beside a filter',
+			(pg: Postgres) => pg.from('t').delete().eq('c', 1).or('a.cs.{}')
+		],
 		['a read', (pg: Postgres) => pg.from('t').select().notIn('c', [])]
 	])('still sends %s', async (_name, call) => {
 		queueToken();
 		await call(admin());
 		expect(queryOf(lastReq()).get('c')).toBeTruthy();
+	});
+
+	it('still sends an or() without an empty list as the only filter', async () => {
+		queueToken();
+		await admin().from('t').delete().or('a.in.(1,2),b.eq.2');
+		expect(queryOf(lastReq()).get('or')).toBe('(a.in.(1,2),b.eq.2)');
 	});
 });
 

@@ -175,23 +175,17 @@ function formatOperatorValue(operator: string, value: FilterValue): string {
 	return formatValue(value);
 }
 
-// True when the empty list or object makes the filter match every (non-null) row, e.g. `not.in.()`.
-function matchesEverything(operator: string, formatted: string): boolean {
-	// PostgREST reads `("")` as an empty list too
-	if (!/^\(\s*(""\s*)?\)$|^\{\s*\}$/.test(formatted)) {
-		return false;
-	}
-	const negated = operator.startsWith('not.');
-	const name = operator.slice(negated ? 4 : 0);
-	// "all of nothing" is true and "any of nothing" is false
-	if (name.endsWith('(all)')) {
-		return !negated;
-	}
-	if (name.endsWith('(any)')) {
-		return negated;
-	}
-	// `not.cs.{}` matches every jsonb array and scalar
-	return name === 'cs' || (negated && (name === 'in' || name === 'ov'));
+// An empty list or object, as PostgREST reads it: `()`, `("")` or `{}`.
+const EMPTY_VALUE = /^\(\s*(""\s*)?\)$|^\{\s*\}$/;
+// The same anywhere in an `or()` string, which is deliberately not parsed.
+const HAS_EMPTY_VALUE = /\(\s*(""\s*)?\)|\{\s*\}/;
+
+// Only these match no row on an empty value, so only they still limit a write.
+const MATCHES_NOTHING_WHEN_EMPTY = /^(in|ov|[a-z]+\(any\))$/;
+
+// True when the operand is empty and the filter may match nearly every row, so it must not count.
+function widensWrite(operator: string, formatted: string): boolean {
+	return EMPTY_VALUE.test(formatted) && !MATCHES_NOTHING_WHEN_EMPTY.test(operator);
 }
 
 // Converts a single value to its PostgREST text form; rejects values that have none.
@@ -600,7 +594,7 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 		assertOperator(operator);
 		assertNotNull(column, operator, value);
 		const formatted = formatOperatorValue(operator, value);
-		this.#hasFilter ||= !isEmbeddedColumn(column) && !matchesEverything(operator, formatted);
+		this.#hasFilter ||= !isEmbeddedColumn(column) && !widensWrite(operator, formatted);
 		this.#params.push([filterKey(column), `${operator}.${formatted}`]);
 		return this;
 	}
@@ -738,7 +732,7 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 		}
 		const ops = { plain: 'plfts', phrase: 'phfts', websearch: 'wfts' };
 		const op = options.type ? ops[options.type] : 'fts';
-		this.#hasFilter ||= !isEmbeddedColumn(column);
+		this.#hasFilter ||= !isEmbeddedColumn(column) && !EMPTY_VALUE.test(query);
 		this.#params.push([
 			filterKey(column),
 			`${op}${options.config ? `(${options.config})` : ''}.${query}`
@@ -777,7 +771,7 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 			throw invalid('The value provided for filters must be a non-empty string.', filters);
 		}
 		const ref = options.referencedTable ?? options.foreignTable;
-		this.#hasFilter ||= !ref;
+		this.#hasFilter ||= !ref && !HAS_EMPTY_VALUE.test(filters);
 		this.#hasEmbeddedOr ||= !!ref;
 		this.#params.push([ref ? `${ref}.or` : 'or', `(${filters})`]);
 		return this;
@@ -915,7 +909,7 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 		if (this.#isMutation && this.#method !== 'POST' && !this.#hasFilter) {
 			throw new CatalystPostgresError(
 				'INVALID_OPERATION',
-				`${this.#method === 'PATCH' ? 'update' : 'delete'}() requires at least one filter on the table being written; filters on embedded tables do not limit a write. Neither does a filter that an empty list makes match everything.`
+				`${this.#method === 'PATCH' ? 'update' : 'delete'}() requires at least one filter on the table being written; filters on embedded tables do not limit a write. Neither does a filter on an empty list or object, or an or() containing one.`
 			);
 		}
 		const headers = { ...this.#headers };
