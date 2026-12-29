@@ -273,6 +273,39 @@ describe('2. Configuration', () => {
 // 3. Reading rows
 // ---------------------------------------------------------------------------
 
+describe('NULL in array literals', () => {
+	const sent = async (call: (pg: Postgres) => PromiseLike<unknown>, key = 'tags') => {
+		queueToken();
+		await call(admin());
+		return queryOf(lastReq()).get(key);
+	};
+
+	it('quotes the string "NULL" in any case and leaves a null element unquoted', async () => {
+		const tags = ['NULL', 'null', 'Null', null, 'nullable'];
+		const literal = '{"NULL","null","Null",NULL,nullable}';
+		expect(await sent((pg) => pg.from('t').select().eq('tags', tags))).toBe(`eq.${literal}`);
+		expect(await sent((pg) => pg.from('t').select().contains('tags', tags))).toBe(
+			`cs.${literal}`
+		);
+		expect(await sent((pg) => pg.from('t').select().containedBy('tags', tags))).toBe(
+			`cd.${literal}`
+		);
+		expect(await sent((pg) => pg.from('t').select().overlaps('tags', tags))).toBe(
+			`ov.${literal}`
+		);
+		expect(await sent((pg) => pg.from('t').select().likeAnyOf('tags', ['null']))).toBe(
+			'like(any).{"null"}'
+		);
+		expect(await sent((pg) => pg.rpc('f', { tags: ['NULL'] }, { get: true }))).toBe('{"NULL"}');
+	});
+
+	it('leaves in() lists as they were', async () => {
+		expect(await sent((pg) => pg.from('t').select().in('tags', ['NULL', 'a']))).toBe(
+			'in.(NULL,a)'
+		);
+	});
+});
+
 describe('3. Reading rows', () => {
 	beforeEach(() => {
 		sendMock.mockResolvedValueOnce(tokenResp());

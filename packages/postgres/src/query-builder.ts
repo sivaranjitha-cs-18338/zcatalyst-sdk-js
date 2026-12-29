@@ -94,6 +94,15 @@ function quote(value: unknown): string {
 		: str;
 }
 
+// In a `{}` literal the bare word NULL, in any case, is a null element; the string must be quoted.
+function arrayElement(value: unknown): string {
+	if (value === null) {
+		return 'NULL';
+	}
+	const str = quote(value);
+	return str.toLowerCase() === 'null' ? `"${str}"` : str;
+}
+
 // `in` takes a parenthesised list; every other operator takes a `{}` array literal.
 function formatOperatorValue(operator: string, value: FilterValue): string {
 	if (Array.isArray(value) && /(^|\.)in$/.test(operator)) {
@@ -130,7 +139,7 @@ function formatValue(value: FilterValue): string {
 		return scalar(value);
 	}
 	if (Array.isArray(value)) {
-		return `{${value.map(quote).join(',')}}`;
+		return `{${value.map(arrayElement).join(',')}}`;
 	}
 	if (typeof value === 'object') {
 		return JSON.stringify(jsonSafe(value));
