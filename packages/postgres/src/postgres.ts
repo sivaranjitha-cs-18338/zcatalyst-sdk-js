@@ -6,6 +6,7 @@ const { version } = pkg;
 import { PostgresExecutor, PostgresQueryBuilder } from './query-builder.js';
 import { TokenManager, TokenScope } from './token-manager.js';
 import {
+	assertSecureUrl,
 	normalizeDomain,
 	resolveClusterId,
 	resolveDomain,
@@ -264,8 +265,10 @@ export class Postgres implements Component {
 		asString?: boolean;
 	}) {
 		const domain = await this.#resolveQueryDomain();
-		const origin = /^https?:\/\//.test(domain) ? domain : `https://${domain}`;
+		const origin = /^https?:\/\//i.test(domain) ? domain : `https://${domain}`;
 		const url = `${origin}${req.path}${req.query ? `?${req.query}` : ''}`;
+		// before the token is fetched or attached
+		assertSecureUrl(url, 'postgres domain');
 
 		const send = async (token: string) => {
 			const request: IRequestConfig = {

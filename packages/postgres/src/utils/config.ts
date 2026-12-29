@@ -55,6 +55,31 @@ export function resolveEnvDomain(): string | undefined {
 	return env('POSTGRES_DOMAIN');
 }
 
+// hosts on the same machine; `host.docker.internal` is a container reaching its host
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', 'host.docker.internal']);
+
+/**
+ * Refuses a URL that would carry credentials in clear text: only https, or http to a local host.
+ * Parsed with `URL`, as the request itself is.
+ */
+export function assertSecureUrl(url: string, name: string): void {
+	let parsed: URL;
+	try {
+		parsed = new URL(url);
+	} catch {
+		throw new CatalystPostgresError('INVALID_ARGUMENT', `The ${name} is not a valid URL.`);
+	}
+	if (
+		parsed.protocol !== 'https:' &&
+		!(parsed.protocol === 'http:' && LOCAL_HOSTS.has(parsed.hostname))
+	) {
+		throw new CatalystPostgresError(
+			'INVALID_ARGUMENT',
+			`The ${name} must use https; http is allowed only for localhost, 127.0.0.1, ::1 and host.docker.internal. Got ${parsed.protocol}//${parsed.host}.`
+		);
+	}
+}
+
 /** Optional token server (env `ZC_POSTGRES_TOKEN_SERVER`) used only for the token request, e.g. when serving locally. */
 export function resolveTokenServer(): string | undefined {
 	const server = env('ZC_POSTGRES_TOKEN_SERVER');
@@ -62,7 +87,9 @@ export function resolveTokenServer(): string | undefined {
 		return undefined;
 	}
 	const normalized = server.replace(/\/+$/, '');
-	return /^https?:\/\//.test(normalized) ? normalized : `https://${normalized}`;
+	const url = /^https?:\/\//i.test(normalized) ? normalized : `https://${normalized}`;
+	assertSecureUrl(url, 'postgres token server');
+	return url;
 }
 
 /** Validates a domain and strips trailing slashes. */

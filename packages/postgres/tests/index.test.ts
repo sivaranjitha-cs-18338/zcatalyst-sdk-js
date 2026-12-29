@@ -2266,3 +2266,78 @@ describe('rpc() get/head arguments named like query settings', () => {
 		expect(lastReq().data).toEqual(args);
 	});
 });
+
+describe('plain http is allowed only for local hosts', () => {
+	const refused = expect.objectContaining({
+		code: 'app/INVALID_ARGUMENT',
+		message: expect.stringContaining('must use https')
+	});
+
+	it.each([
+		'http://pg.example.com',
+		'HTTP://pg.example.com',
+		'http://localhost@pg.example.com',
+		'http://localhost.example.com',
+		'http://127.0.0.1.example.com',
+		'http://0.0.0.0:80'
+	])('refuses the domain %s before anything is sent', async (domain) => {
+		process.env.POSTGRES_DOMAIN = domain;
+		await expect(Promise.resolve(admin().from('t').select())).rejects.toEqual(refused);
+		expect(sendMock).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		'http://localhost:9000',
+		'http://127.0.0.1:9000',
+		'http://[::1]:9000',
+		'http://host.docker.internal:9000',
+		'https://pg.example.com',
+		'pg.example.com'
+	])('sends to %s', async (domain) => {
+		process.env.POSTGRES_DOMAIN = domain;
+		await expect(Promise.resolve(admin().from('t').select())).resolves.toMatchObject({
+			status: 200
+		});
+	});
+
+	it('refuses a remote http ZC_POSTGRES_DOMAIN', async () => {
+		delete process.env.POSTGRES_DOMAIN;
+		process.env.ZC_POSTGRES_DOMAIN = 'http://pg.example.com';
+		await expect(Promise.resolve(admin().from('t').select())).rejects.toEqual(refused);
+		expect(sendMock).not.toHaveBeenCalled();
+	});
+
+	it('refuses a remote http token server before the token request', async () => {
+		process.env.ZC_POSTGRES_TOKEN_SERVER = 'http://tokens.example.com';
+		await expect(Promise.resolve(admin().from('t').select())).rejects.toEqual(refused);
+		expect(sendMock).not.toHaveBeenCalled();
+	});
+
+	it('refuses a remote http data_api_url from the instance, sending no query', async () => {
+		delete process.env.POSTGRES_DOMAIN;
+		process.env.POSTGRES_INSTANCE_ID = '1';
+		sendMock.mockReset();
+		sendMock.mockResolvedValue({ data: { data: { data_api_url: 'http://b.example.com' } } });
+		await expect(Promise.resolve(admin().from('t').select())).rejects.toEqual(refused);
+		expect(sendMock).toHaveBeenCalledTimes(1);
+	});
+
+	it('refuses a remote http domain stored by the browser', async () => {
+		delete process.env.POSTGRES_DOMAIN;
+		const g = globalThis as Record<string, unknown>;
+		g.window = {};
+		g.sessionStorage = {
+			getItem: (k: string) => (k === 'POSTGRES_DOMAIN' ? 'http://pg.example.com' : null),
+			setItem: () => undefined,
+			clear: () => undefined
+		};
+		adminUser = false;
+		try {
+			await expect(Promise.resolve(user().from('t').select())).rejects.toEqual(refused);
+		} finally {
+			delete g.window;
+			delete g.sessionStorage;
+		}
+		expect(sendMock).not.toHaveBeenCalled();
+	});
+});
