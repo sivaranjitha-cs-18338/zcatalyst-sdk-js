@@ -31,15 +31,30 @@ await pg.from('people').insert([{ name: 'John' }, { name: 'Jane' }]).select();
 // UPSERT (primary key by default, or a UNIQUE column set)
 await pg.from('products').upsert({ sku: 'A1', price: 30 }, { onConflict: 'sku' });
 
-// UPDATE / DELETE require at least one filter
+// UPDATE / DELETE require a filter that limits the rows (see "Writes that are refused")
 await pg.from('people').update({ category: 'child' }).lt('age', 13);
 await pg.from('people').delete().eq('id', 1);
 ```
 
-Filters: `eq neq gt gte lt lte like ilike is isDistinct in regexMatch regexIMatch contains containedBy overlaps textSearch match not or filter`. A `null` value is refused (`INVALID_ARGUMENT`) by every filter except `is`, and inside `in` lists: use `is(column, null)` or `not(column, 'is', null)`. On `update` and `delete`, a filter on an empty list or object (`[]`, `{}`, `()`) does not count as the required filter, except `in`, `overlaps` and `(any)` without `not`, which match nothing; neither does an `or()` string containing `()`, `("")` or `{}`. Nor does a pattern that matches everything: `like`/`ilike` with only `%` or `*`, or `regexMatch`/`regexIMatch` with `''` or `.*`; to write every row that has a value, use `not(column, 'is', null)`.
+Filters: `eq neq gt gte lt lte like ilike is isDistinct in regexMatch regexIMatch contains containedBy overlaps textSearch match not or filter`. A `null` value is refused (`INVALID_ARGUMENT`) by every filter except `is`, and inside `in` lists: use `is(column, null)` or `not(column, 'is', null)`.
 Modifiers: `order limit range single maybeSingle` (`maybeSingle` returns `null` data for no row and fails with `MULTIPLE_ROWS` for more than one).
 
 Stored functions: `await pg.rpc('add_them', { a: 1, b: 2 })`; pass `{ get: true }` (or `head`, `count`) as the third argument for read-only calls. The result supports the same filters and modifiers. Table routes are `https://<domain>/<table>`, as in PostgREST.
+
+## Writes that are refused
+
+`update()` and `delete()` need a filter that limits the rows. Without one they fail with `INVALID_OPERATION` and nothing is sent. These don't count:
+
+- a filter on an embedded table only (`child.id`)
+- an empty list or object (`[]`, `{}`, `()`, `("")`), except `in`, `overlaps` and the `(any)` operators without `not`, which match nothing
+- an `or()` containing `()`, `("")` or `{}`
+- a pattern that matches everything: without `not`, `like`/`ilike` made only of `%` or `*`, and `regexMatch`/`regexIMatch` (`match`/`imatch`) with `''` or `.*`, also inside `or()`
+
+`or()` with a `referencedTable` is refused on writes even beside another filter.
+
+To change every row that has a value, say so: `not('id', 'is', null)`.
+
+This catches common empty-input mistakes, not every filter that matches all rows. For example, a regex built from an empty list, `^()`, matches every value and is sent. Check user input before building a write filter.
 
 ## Schemas
 

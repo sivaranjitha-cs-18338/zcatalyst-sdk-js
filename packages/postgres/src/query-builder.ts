@@ -574,8 +574,8 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 	}
 
 	/**
-	 * Updates rows matching the filters. At least one filter is required, to avoid changing
-	 * every row by mistake. Chain `.select()` to return the updated rows.
+	 * Updates rows matching the filters. A filter that limits the rows is required, to avoid
+	 * changing every row by mistake; see "Writes that are refused" in the README. Chain `.select()` to return the updated rows.
 	 * @param values - Columns to change.
 	 * @param options.count - Row count algorithm.
 	 *
@@ -597,8 +597,8 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 	}
 
 	/**
-	 * Deletes rows matching the filters. At least one filter is required, to avoid changing
-	 * every row by mistake. Chain `.select()` to return the deleted rows.
+	 * Deletes rows matching the filters. A filter that limits the rows is required, to avoid
+	 * changing every row by mistake; see "Writes that are refused" in the README. Chain `.select()` to return the deleted rows.
 	 * @param options.count - Row count algorithm.
 	 *
 	 * @example
@@ -803,7 +803,8 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 	/**
 	 * Raw logical OR, e.g. `or('age.lt.18,age.gt.21')`.
 	 * @param filters - PostgREST filter list, separated by commas.
-	 * @param options.referencedTable - Applies the filter to an embedded (joined) table.
+	 * @param options.referencedTable - Applies the filter to an embedded (joined) table; refused on
+	 * `update` and `delete`.
 	 */
 	or(filters: string, options: IPostgresReferencedTableOptions = {}): PostgresQueryBuilder<T> {
 		if (typeof filters !== 'string' || filters.trim() === '') {
