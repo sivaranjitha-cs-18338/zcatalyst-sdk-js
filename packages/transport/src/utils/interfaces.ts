@@ -37,6 +37,7 @@ export interface RequestHandlerOptions {
 	auth?: boolean;
 	duplex?: string;
 	service?: CatalystService;
+	noRedirect?: boolean;
 }
 
 export interface HTTP_CODE_MAP_BODY_TYPE {
@@ -82,4 +83,9 @@ export interface IRequestConfig {
 	retry?: boolean;
 	/** Send the request once: do not resend it after a connection error (for writes). */
 	noResend?: boolean;
+	/**
+	 * Fail on a redirect instead of following it. Only the browser transport needs it: the Node
+	 * transport never follows redirects.
+	 */
+	noRedirect?: boolean;
 }

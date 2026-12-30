@@ -80,6 +80,16 @@ export function assertSecureUrl(url: string, name: string): void {
 	}
 }
 
+/** True for a URL on this machine (the SD8 local hosts). */
+export function isLocalUrl(url: string): boolean {
+	return LOCAL_HOSTS.has(new URL(url).hostname);
+}
+
+/** Catalyst org id from env, sent as `CATALYST-ORG`. */
+export function resolveOrgId(): string | undefined {
+	return env('X_ZOHO_CATALYST_ORG_ID');
+}
+
 /** Optional token server (env `ZC_POSTGRES_TOKEN_SERVER`) used only for the token request, e.g. when serving locally. */
 export function resolveTokenServer(): string | undefined {
 	const server = env('ZC_POSTGRES_TOKEN_SERVER');

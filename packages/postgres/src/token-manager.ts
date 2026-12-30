@@ -1,10 +1,10 @@
 import { Handler, IRequestConfig, RequestType } from '@zcatalyst/transport';
-import { CatalystService, CONSTANTS } from '@zcatalyst/utils';
+import { CatalystService, CONSTANTS, getServicePath } from '@zcatalyst/utils';
 
-import { resolveTokenServer } from './utils/config.js';
+import { isLocalUrl, resolveOrgId, resolveTokenServer } from './utils/config.js';
 import { CatalystPostgresError, instanceNotFound } from './utils/error.js';
 
-const { REQ_METHOD, CREDENTIAL_USER } = CONSTANTS;
+const { REQ_METHOD, CREDENTIAL_USER, X_ZOHO_CATALYST_ORG_ID } = CONSTANTS;
 
 // Refresh slightly before the server-side expiry; used when the API doesn't report a TTL.
 const EXPIRY_BUFFER_MS = 60 * 1000;
@@ -65,6 +65,32 @@ export class TokenManager {
 		return this.#inflight;
 	}
 
+	/**
+	 * Where the token request goes. A local token server takes no Catalyst credentials, project key
+	 * or project secret key, so for it the request is built as an external one. Only a user-scope
+	 * request still carries the user's own credential, which tells the server who the user is.
+	 */
+	#tokenTarget(tokenPath: string): Partial<IRequestConfig> {
+		const server = resolveTokenServer();
+		// no app in the browser, where only the user's own credential is ever attached
+		const app = this.#requester.app;
+		if (!server || !app || !isLocalUrl(server)) {
+			return { service: CatalystService.BAAS, ...(server ? { origin: server } : {}) };
+		}
+		const orgId = resolveOrgId();
+		const path = `${getServicePath(CatalystService.BAAS)}/project/${app.config?.projectId}${tokenPath}`;
+		return {
+			url: new URL(path, server).href,
+			path: undefined,
+			service: CatalystService.EXTERNAL,
+			// an admin-type app would attach the admin credential, which is not the user's own
+			auth:
+				this.#scope.kind === 'user' &&
+				app.credential?.getCurrentUser() === CREDENTIAL_USER.user,
+			headers: orgId ? { [X_ZOHO_CATALYST_ORG_ID]: orgId } : {}
+		};
+	}
+
 	async #generateToken(): Promise<string> {
 		const clusterId = this.#getClusterId();
 		const instanceId = this.#getInstanceId();
@@ -94,12 +120,11 @@ export class TokenManager {
 				...(body ? { data: body, type: RequestType.JSON } : {})
 			};
 		}
-		const origin = resolveTokenServer();
 		request = {
 			...request,
+			...this.#tokenTarget(tokenPath),
 			method: REQ_METHOD.post,
-			service: CatalystService.BAAS,
-			...(origin ? { origin } : {})
+			noRedirect: true
 		};
 		let res;
 		try {

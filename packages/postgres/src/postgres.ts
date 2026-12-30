@@ -132,6 +132,7 @@ export class Postgres implements Component {
 				path: `/postgres/${resolveClusterId()}/instance/${instanceId}`,
 				service: CatalystService.BAAS,
 				track: true,
+				noRedirect: true,
 				user:
 					this.tokenScope().kind === 'admin'
 						? CREDENTIAL_USER.admin
@@ -280,6 +281,8 @@ export class Postgres implements Component {
 				service: CatalystService.EXTERNAL,
 				auth: false,
 				track: true,
+				// a redirect could move the request to a host that was never checked
+				noRedirect: true,
 				// a write whose answer was lost may have committed; only reads are safe to resend
 				noResend: req.method !== REQ_METHOD.get && req.method !== REQ_METHOD.head
 			};

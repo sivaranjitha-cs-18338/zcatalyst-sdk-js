@@ -5,7 +5,7 @@
  *   9. Delete          10. rpc              11. asUser          12. Anonymous visitors
  *  13. Instances       14. TypeScript types  15. Error handling
  */
-import { CONSTANTS } from '@zcatalyst/utils';
+import { CatalystService, CONSTANTS } from '@zcatalyst/utils';
 
 import { CatalystPostgresError, IPostgresResponse, Postgres } from '../src';
 import { Postgres as UserPostgres } from '../src/postgres';
@@ -22,12 +22,17 @@ const ANON_JWT_2 = `${b64({ alg: 'HS256' })}.${b64({ role: 'anon', n: 2 })}.sig_
 const sendMock = jest.fn();
 // Switches the credential the mocked transport reports ('admin' or 'user')
 let adminUser = true;
+// false stands for the browser transport, which has no app
+let hasApp = true;
 
 jest.mock('@zcatalyst/transport', () => ({
 	Handler: jest.fn().mockImplementation(() => ({
-		app: {
-			credential: { getCurrentUser: () => (adminUser ? 'admin' : 'user') }
-		},
+		app: hasApp
+			? {
+					config: { projectId: '123' },
+					credential: { getCurrentUser: () => (adminUser ? 'admin' : 'user') }
+				}
+			: undefined,
 		send: (...args: Array<unknown>) => sendMock(...args)
 	}))
 }));
@@ -38,6 +43,7 @@ const ENV_KEYS = [
 	'POSTGRES_DOMAIN',
 	'ZC_POSTGRES_DOMAIN',
 	'ZC_POSTGRES_TOKEN_SERVER',
+	'X_ZOHO_CATALYST_ORG_ID',
 	'POSTGRES_INSTANCE_ID'
 ];
 
@@ -177,8 +183,10 @@ describe('2. Configuration', () => {
 		process.env.ZC_POSTGRES_TOKEN_SERVER = 'localhost:3000/';
 		queueToken();
 		await admin().from('t').select();
-		expect(sendMock.mock.calls[0][0].origin).toBe('https://localhost:3000');
-		expect(sendMock.mock.calls[1][0].origin).toBeUndefined();
+		expect(sendMock.mock.calls[0][0].url).toBe(
+			'https://localhost:3000/baas/v1/project/123/postgres/c1/token'
+		);
+		expect(sendMock.mock.calls[1][0].url).not.toContain('localhost');
 	});
 
 	it('does not set an origin on the token request when ZC_POSTGRES_TOKEN_SERVER is unset', async () => {
@@ -2395,5 +2403,118 @@ describe('writes filtered only by a match-everything pattern', () => {
 		queueToken();
 		await admin().from('t').select().like('c', '%');
 		expect(queryOf(lastReq()).get('c')).toBe('like.%');
+	});
+});
+
+describe('local token server and redirects (SD24)', () => {
+	const PATH = '/baas/v1/project/123/postgres/c1/token';
+
+	beforeEach(() => {
+		sendMock.mockReset();
+		adminUser = true;
+		hasApp = true;
+		for (const key of ENV_KEYS) delete process.env[key];
+		process.env.CLUSTER_ID = 'c1';
+		process.env.POSTGRES_DOMAIN = 'data.example.com';
+	});
+
+	afterAll(() => {
+		hasApp = true;
+		for (const key of ENV_KEYS) delete process.env[key];
+	});
+
+	const tokenRequest = async (client: Postgres | UserPostgres) => {
+		sendMock.mockResolvedValueOnce(tokenResp()).mockResolvedValue(rowsResp);
+		await client.from('t').select();
+		return sendMock.mock.calls[0][0];
+	};
+
+	it.each([
+		'http://localhost:3000',
+		'http://127.0.0.1:3000',
+		'http://[::1]:3000',
+		'http://host.docker.internal:3000',
+		'https://localhost:3000'
+	])('sends no Catalyst credentials or headers to %s', async (server) => {
+		process.env.ZC_POSTGRES_TOKEN_SERVER = server;
+		const req = await tokenRequest(new Postgres());
+		expect(req.url).toBe(`${server}${PATH}`);
+		// EXTERNAL and auth false: the transport attaches no credential and no app header
+		expect(req.service).toBe(CatalystService.EXTERNAL);
+		expect(req.auth).toBe(false);
+		expect(req.headers).toEqual({});
+		expect(req.origin).toBeUndefined();
+		expect(req.path).toBeUndefined();
+		expect(req.data).toBeUndefined();
+	});
+
+	it('sends only role, user_id and the org header for asUser()', async () => {
+		process.env.ZC_POSTGRES_TOKEN_SERVER = 'http://localhost:3000';
+		process.env.X_ZOHO_CATALYST_ORG_ID = '9001';
+		const req = await tokenRequest(new Postgres().asUser('42'));
+		expect(req.auth).toBe(false);
+		expect(req.data).toEqual({ role: 'authenticated', user_id: '42' });
+		expect(req.headers).toEqual({ 'CATALYST-ORG': '9001' });
+	});
+
+	it('keeps the user credential, and nothing else, on a user-scope token request', async () => {
+		process.env.ZC_POSTGRES_TOKEN_SERVER = 'http://localhost:3000';
+		adminUser = false;
+		const req = await tokenRequest(new UserPostgres());
+		expect(req.auth).toBe(true);
+		expect(req.user).toBe('user');
+		expect(req.service).toBe(CatalystService.EXTERNAL);
+		expect(req.data).toEqual({ role: 'authenticated' });
+		expect(req.headers).toEqual({});
+	});
+
+	it('never sends an admin credential with a user-scope token request', async () => {
+		process.env.ZC_POSTGRES_TOKEN_SERVER = 'http://localhost:3000';
+		const req = await tokenRequest(new UserPostgres());
+		expect(req.auth).toBe(false);
+		expect(req.headers).toEqual({});
+	});
+
+	it('uses the instance token path on a local token server', async () => {
+		process.env.ZC_POSTGRES_TOKEN_SERVER = 'http://localhost:3000';
+		process.env.POSTGRES_INSTANCE_ID = '101';
+		const req = await tokenRequest(new Postgres());
+		expect(req.url).toBe(
+			'http://localhost:3000/baas/v1/project/123/postgres/c1/instance/101/token'
+		);
+	});
+
+	it('sends the credentials as before to a token server that is not local', async () => {
+		process.env.ZC_POSTGRES_TOKEN_SERVER = 'https://tokens.example.com';
+		const req = await tokenRequest(new Postgres());
+		expect(req.origin).toBe('https://tokens.example.com');
+		expect(req.service).toBe(CatalystService.BAAS);
+		expect(req.auth).toBeUndefined();
+		expect(req.url).toBeUndefined();
+	});
+
+	it('leaves the browser token request to carry the user credential', async () => {
+		process.env.ZC_POSTGRES_TOKEN_SERVER = 'http://localhost:3000';
+		hasApp = false;
+		const req = await tokenRequest(new UserPostgres());
+		expect(req.origin).toBe('http://localhost:3000');
+		expect(req.service).toBe(CatalystService.BAAS);
+		expect(req.auth).toBeUndefined();
+	});
+
+	it('asks for no redirects on the token and data requests', async () => {
+		sendMock.mockResolvedValueOnce(tokenResp()).mockResolvedValue(rowsResp);
+		await new Postgres().from('t').delete().eq('id', 1);
+		expect(sendMock.mock.calls.map(([req]) => req.noRedirect)).toEqual([true, true]);
+	});
+
+	it('asks for no redirects on the instance lookup', async () => {
+		delete process.env.POSTGRES_DOMAIN;
+		sendMock
+			.mockResolvedValueOnce({ data: { data: { data_api_url: 'i.example.com' } } })
+			.mockResolvedValueOnce(tokenResp())
+			.mockResolvedValue(rowsResp);
+		await new Postgres({ instanceId: '101' }).from('t').select();
+		expect(sendMock.mock.calls.map(([req]) => req.noRedirect)).toEqual([true, true, true]);
 	});
 });

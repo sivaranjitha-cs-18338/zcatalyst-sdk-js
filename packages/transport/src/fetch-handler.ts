@@ -130,7 +130,8 @@ export class ResponseHandler {
 				method,
 				headers,
 				credentials: requestOptions.auth ? 'include' : 'omit',
-				body: methodAllowsBody ? requestCore.body : undefined
+				body: methodAllowsBody ? requestCore.body : undefined,
+				...(requestOptions.noRedirect ? { redirect: 'error' as const } : {})
 			};
 
 			// Catalyst-specific headers (CSRF/JWT + Accept/CATALYST-ORG/etc.)
@@ -542,7 +543,8 @@ export class ResponseHandler {
 		return await this.#sendRequest(request, {
 			expecting: options.expecting,
 			auth: options.auth ?? true,
-			service: options.service
+			service: options.service,
+			noRedirect: options.noRedirect
 		});
 	}
 }
