@@ -188,6 +188,42 @@ function widensWrite(operator: string, formatted: string): boolean {
 	return EMPTY_VALUE.test(formatted) && !MATCHES_NOTHING_WHEN_EMPTY.test(operator);
 }
 
+// Patterns that match any text: `%` or `*` only for LIKE, empty or `.*` for a regex.
+const MATCHES_ALL_TEXT = { like: /^[%*]+$/, match: /^(\.\*)?$/ };
+// A non-negated pattern operator and, when quantified, `any` or `all`.
+const PATTERN_OPERATOR = /^i?(like|match)(?:\((any|all)\))?$/;
+// The same terms inside an `or()` string, which is not parsed: `.not` marks a negated one.
+const OR_PATTERN =
+	/(\.not)?\.(i?(?:like|match)(?:\((?:any|all)\))?)\.(\{[^{}]*\}|"[^"]*"|[^,()]*)/g;
+
+const unquote = (item: string): string => item.replace(/^"(.*)"$/, '$1');
+
+// True when the pattern filter matches every non-null value, so it must not count on a write.
+function matchesAllText(operator: string, value: unknown, formatted: string): boolean {
+	const found = PATTERN_OPERATOR.exec(operator);
+	if (!found) {
+		return false;
+	}
+	const [, family, quantifier] = found;
+	const test = (item: string) => MATCHES_ALL_TEXT[family as 'like' | 'match'].test(item);
+	if (!quantifier) {
+		return test(unquote(formatted));
+	}
+	const items = Array.isArray(value)
+		? value.map(String)
+		: formatted
+				.replace(/^\{|\}$/g, '')
+				.split(',')
+				.map(unquote);
+	return quantifier === 'all' ? items.every(test) : items.some(test);
+}
+
+function orMatchesAllText(filters: string): boolean {
+	return Array.from(filters.matchAll(OR_PATTERN)).some(
+		([, negated, operator, value]) => !negated && matchesAllText(operator, value, value)
+	);
+}
+
 // Converts a single value to its PostgREST text form; rejects values that have none.
 function scalar(value: unknown): string {
 	if (value instanceof Date) {
@@ -594,7 +630,10 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 		assertOperator(operator);
 		assertNotNull(column, operator, value);
 		const formatted = formatOperatorValue(operator, value);
-		this.#hasFilter ||= !isEmbeddedColumn(column) && !widensWrite(operator, formatted);
+		this.#hasFilter ||=
+			!isEmbeddedColumn(column) &&
+			!widensWrite(operator, formatted) &&
+			!matchesAllText(operator, value, formatted);
 		this.#params.push([filterKey(column), `${operator}.${formatted}`]);
 		return this;
 	}
@@ -771,7 +810,7 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 			throw invalid('The value provided for filters must be a non-empty string.', filters);
 		}
 		const ref = options.referencedTable ?? options.foreignTable;
-		this.#hasFilter ||= !ref && !HAS_EMPTY_VALUE.test(filters);
+		this.#hasFilter ||= !ref && !HAS_EMPTY_VALUE.test(filters) && !orMatchesAllText(filters);
 		this.#hasEmbeddedOr ||= !!ref;
 		this.#params.push([ref ? `${ref}.or` : 'or', `(${filters})`]);
 		return this;
@@ -909,7 +948,7 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 		if (this.#isMutation && this.#method !== 'POST' && !this.#hasFilter) {
 			throw new CatalystPostgresError(
 				'INVALID_OPERATION',
-				`${this.#method === 'PATCH' ? 'update' : 'delete'}() requires at least one filter on the table being written; filters on embedded tables do not limit a write. Neither does a filter on an empty list or object, or an or() containing one.`
+				`${this.#method === 'PATCH' ? 'update' : 'delete'}() requires at least one filter on the table being written; filters on embedded tables do not limit a write. Neither does a filter on an empty list or object, a pattern that matches everything, or an or() containing one.`
 			);
 		}
 		const headers = { ...this.#headers };

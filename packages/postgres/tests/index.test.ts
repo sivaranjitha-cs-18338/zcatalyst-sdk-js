@@ -2341,3 +2341,59 @@ describe('plain http is allowed only for local hosts', () => {
 		expect(sendMock).not.toHaveBeenCalled();
 	});
 });
+
+describe('writes filtered only by a match-everything pattern', () => {
+	const request = jest.fn();
+	const from = () => new PostgresQueryBuilder(request, 't');
+
+	it.each([
+		['like %', (q: any) => q.like('c', '%')],
+		['like %%', (q: any) => q.like('c', '%%')],
+		['ilike *%', (q: any) => q.ilike('c', '*%')],
+		['regexMatch empty', (q: any) => q.regexMatch('c', '')],
+		['regexIMatch .*', (q: any) => q.regexIMatch('c', '.*')],
+		['likeAnyOf', (q: any) => q.likeAnyOf('c', ['a', '%'])],
+		['likeAllOf', (q: any) => q.likeAllOf('c', ['%', '**'])],
+		['ilikeAnyOf', (q: any) => q.ilikeAnyOf('c', ['%%'])],
+		['filter like', (q: any) => q.filter('c', 'like', '%')],
+		['filter like(any) raw', (q: any) => q.filter('c', 'like(any)', '{a,"%"}')],
+		['filter match(all)', (q: any) => q.filter('c', 'match(all)', ['', '.*'])],
+		['or like', (q: any) => q.or('c.like.%,id.eq.1')],
+		['or quoted', (q: any) => q.or('c.ilike."%%"')],
+		['or match empty', (q: any) => q.or('c.match.')],
+		['or imatch nested', (q: any) => q.or('and(c.imatch..*,id.gt.0)')],
+		['or like(any)', (q: any) => q.or('c.like(any).{a,%}')]
+	])('refuses %s as the only filter', async (_name, apply) => {
+		for (const write of [from().delete(), from().update({ a: 1 })]) {
+			await expect(Promise.resolve(apply(write))).rejects.toMatchObject({
+				code: 'app/INVALID_OPERATION'
+			});
+		}
+		expect(request).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		['beside a filter', (q: any) => q.eq('id', 1).like('c', '%')],
+		['like empty', (q: any) => q.like('c', '')],
+		['like text', (q: any) => q.like('c', 'a%')],
+		['like underscore', (q: any) => q.like('c', '_%')],
+		['not like', (q: any) => q.not('c', 'like', '%')],
+		['not match', (q: any) => q.not('c', 'match', '.*')],
+		['likeAllOf mixed', (q: any) => q.likeAllOf('c', ['%', 'a%'])],
+		['likeAnyOf text', (q: any) => q.likeAnyOf('c', ['a%', 'b'])],
+		['eq %', (q: any) => q.eq('c', '%')],
+		['or negated', (q: any) => q.or('c.not.like.%,id.eq.1')],
+		['or text', (q: any) => q.or('c.like.a%,c.match.^a')],
+		['or like empty', (q: any) => q.or('c.like."",id.eq.1')]
+	])('still sends %s', async (_name, apply) => {
+		queueToken();
+		await apply(admin().from('t').delete());
+		expect(lastReq().method).toBe('DELETE');
+	});
+
+	it('leaves reads unchanged', async () => {
+		queueToken();
+		await admin().from('t').select().like('c', '%');
+		expect(queryOf(lastReq()).get('c')).toBe('like.%');
+	});
+});
