@@ -1,5 +1,30 @@
 # Change Log
 
+## [v1.2.1](https://github.com/catalystbyzoho/zcatalyst-sdk-js/releases/tag/v1.2.1) - 2026-12-10
+
+#### `@zcatalyst/auth-admin@v1.1.1`
+- **Bug Fixes**
+  - fixed user-scoped app switching to admin credentials after default credentials were used [`#73`](https://github.com/catalystbyzoho/zcatalyst-sdk-js/pull/73)
+
+#### `@zcatalyst/job-scheduling@v1.0.1`
+- **Bug Fixes**
+  - fixed the createCron input type to accept valid cron payloads
+
+#### `@zcatalyst/stratus@v1.1.1`
+- **Bug Fixes**
+  - fixed Stratus using the wrong credentials and sharing bucket signatures across projects [`#73`](https://github.com/catalystbyzoho/zcatalyst-sdk-js/pull/73)
+
+## [v1.2.0](https://github.com/catalystbyzoho/zcatalyst-sdk-js/releases/tag/v1.2.0) - 2026-12-08
+
+#### `@zcatalyst/quickml@v1.1.0`
+- **Features**
+  - added new methods in quickml [`#33`](https://github.com/catalystbyzoho/zcatalyst-sdk-js/pull/33)
+
+#### `@zcatalyst/auth@v1.0.1`
+- **Bug Fixes**
+  - encode IAM iframe sign-in query parameters [`#68`](https://github.com/catalystbyzoho/zcatalyst-sdk-js/pull/68)
+  - added missing isCustomizeForgotPassword property in signin config [`#69`](https://github.com/catalystbyzoho/zcatalyst-sdk-js/pull/69)
+
 ## [v1.1.0](https://github.com/catalystbyzoho/zcatalyst-sdk-js/releases/tag/v1.1.0) - 2026-10-23
 
 #### `@zcatalyst/auth-admin@v1.1.0`
