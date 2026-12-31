@@ -78,6 +78,8 @@ Reads send `Accept-Profile`, writes and POST RPC send `Content-Profile`. The sch
 | Instance domain | with an instance id and no env domain (backup cluster), the SDK reads `data_api_url` from the instance details (`GET /postgres/{clusterId}/instance/{instanceId}`); with no instance id the domain comes from env |
 | Query domain | env `POSTGRES_DOMAIN`, else `ZC_POSTGRES_DOMAIN` (browser: the `/sdk/init` value) |
 
+Spaces around the cluster id and the instance id are ignored.
+
 The domain and the token server must use `https`; `http` is accepted only for `localhost`, `127.0.0.1`, `::1` and `host.docker.internal`.
 
 ## Notes

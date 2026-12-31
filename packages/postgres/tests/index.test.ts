@@ -1571,6 +1571,34 @@ describe('12. Anonymous visitors', () => {
 // ---------------------------------------------------------------------------
 
 describe('13. Instances (backup cluster)', () => {
+	it.each(['CLUSTER_ID', 'ZC_CLUSTER_ID'])('ignores spaces around env %s', async (name) => {
+		delete process.env.CLUSTER_ID;
+		process.env[name] = ' c1 \n';
+		await admin().from('t').select();
+		expect(sendMock.mock.calls[0][0].path).toBe('/postgres/c1/token');
+	});
+
+	it('ignores spaces around the instance id from options and env', async () => {
+		await admin({ instanceId: ' 1001 ' }).from('t').select();
+		expect(sendMock.mock.calls[0][0].path).toBe('/postgres/c1/instance/1001/token');
+
+		sendMock.mockClear();
+		process.env.POSTGRES_INSTANCE_ID = '2002 ';
+		await admin().from('t').select();
+		expect(sendMock.mock.calls[0][0].path).toBe('/postgres/c1/instance/2002/token');
+	});
+
+	it('still rejects a blank cluster id or instance id', async () => {
+		await expect(admin({ instanceId: '  ' }).from('t').select()).rejects.toMatchObject({
+			code: errCode('INVALID_ARGUMENT')
+		});
+		process.env.CLUSTER_ID = '  ';
+		await expect(admin().from('t').select()).rejects.toMatchObject({
+			code: errCode('INVALID_ARGUMENT')
+		});
+		expect(sendMock).not.toHaveBeenCalled();
+	});
+
 	it('requests an instance token when instanceId is an option', async () => {
 		adminUser = false;
 		queueToken();

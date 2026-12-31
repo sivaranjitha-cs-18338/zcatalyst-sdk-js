@@ -14,7 +14,8 @@ const stored = (key: string): string | undefined =>
 
 /** Resolves the cluster id: env `CLUSTER_ID`, then `ZC_CLUSTER_ID`, then (browser) the `/sdk/init` value. */
 export function resolveClusterId(): string {
-	const clusterId = env('CLUSTER_ID') ?? env('ZC_CLUSTER_ID') ?? stored('CLUSTER_ID');
+	// a copied value often carries a trailing space
+	const clusterId = (env('CLUSTER_ID') ?? env('ZC_CLUSTER_ID') ?? stored('CLUSTER_ID'))?.trim();
 	wrapValidators(() => {
 		isValidInputString(clusterId, 'cluster_id', true);
 	}, CatalystPostgresError);
@@ -32,7 +33,8 @@ export function resolveInstanceId(options: IPostgresOptions): string | undefined
 			options.instanceId
 		);
 	}
-	const instanceId = options.instanceId || env('POSTGRES_INSTANCE_ID');
+	const configured: unknown = options.instanceId || env('POSTGRES_INSTANCE_ID');
+	const instanceId = typeof configured === 'string' ? configured.trim() : configured;
 	if (instanceId === undefined) {
 		return undefined;
 	}
@@ -40,14 +42,14 @@ export function resolveInstanceId(options: IPostgresOptions): string | undefined
 		isValidInputString(instanceId, 'instance_id', true);
 	}, CatalystPostgresError);
 	// the id goes into the URL path; anything else would reach the server as a malformed URL
-	if (!INSTANCE_ID_PATTERN.test(instanceId)) {
+	if (!INSTANCE_ID_PATTERN.test(instanceId as string)) {
 		throw new CatalystPostgresError(
 			'INVALID_ARGUMENT',
 			'The value provided for instance_id is invalid. Use the instance id shown in the console (digits only).',
 			instanceId
 		);
 	}
-	return instanceId;
+	return instanceId as string;
 }
 
 /** Domain set through env `POSTGRES_DOMAIN`, if any; it is the only one that skips the instance lookup. */
