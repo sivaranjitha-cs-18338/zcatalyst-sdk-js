@@ -1505,7 +1505,7 @@ describe('11. Admin: acting as a user', () => {
 
 		queueToken();
 		await pg.from('t').select();
-		expect(sendMock.mock.calls[0][0].data).toBeUndefined();
+		expect(sendMock.mock.calls[0][0].data).toEqual({ role: 'service_role' });
 	});
 
 	it.each([[undefined], [null]])('asUser(%s) is rejected instead of acting as anon', (id) => {
