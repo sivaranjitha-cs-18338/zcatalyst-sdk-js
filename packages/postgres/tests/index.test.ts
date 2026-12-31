@@ -137,6 +137,7 @@ describe('1. Setup', () => {
 		const { Postgres: BrowserPostgres } = require('../src/index.browser');
 		const pg = new BrowserPostgres();
 		expect(pg.asUser).toBeUndefined();
+		expect(pg.asAnon).toBeUndefined();
 		expect(typeof pg.from).toBe('function');
 	});
 });
@@ -1433,10 +1434,10 @@ describe('11. Admin: acting as a user', () => {
 		expect(sendMock.mock.calls[0][0].data).toBeUndefined();
 	});
 
-	it('asUser() acts as the anonymous role', async () => {
+	it('asAnon() acts as the anonymous role', async () => {
 		sendMock.mockResolvedValueOnce(tokenResp('anon-1')).mockResolvedValue(rowsResp);
 		const pg = admin();
-		await pg.asUser().from('t').select();
+		await pg.asAnon().from('t').select();
 		expect(sendMock.mock.calls[0][0]).toMatchObject({
 			user: 'admin',
 			path: '/postgres/c1/token',
@@ -1444,6 +1445,25 @@ describe('11. Admin: acting as a user', () => {
 			type: 'json'
 		});
 		expect(sendMock.mock.calls[1][0].headers.Authorization).toBe(bearer('anon-1'));
+	});
+
+	it('asAnon() leaves the original client as admin', async () => {
+		const pg = admin();
+		expect(pg.asAnon()).not.toBe(pg);
+
+		queueToken();
+		await pg.from('t').select();
+		expect(sendMock.mock.calls[0][0].data).toBeUndefined();
+	});
+
+	it.each([[undefined], [null]])('asUser(%s) is rejected instead of acting as anon', (id) => {
+		expect(() => admin().asUser(id as never)).toThrow(
+			expect.objectContaining({
+				code: errCode('INVALID_ARGUMENT'),
+				message: expect.stringContaining('asAnon()')
+			})
+		);
+		expect(sendMock).not.toHaveBeenCalled();
 	});
 
 	it('rejects an empty user id instead of acting as anon', () => {
@@ -1454,7 +1474,9 @@ describe('11. Admin: acting as a user', () => {
 
 	it('throws INVALID_OPERATION without admin credentials', () => {
 		adminUser = false;
-		expect(() => admin().asUser()).toThrow(CatalystPostgresError);
+		expect(() => admin().asAnon()).toThrow(
+			expect.objectContaining({ code: errCode('INVALID_OPERATION') })
+		);
 		expect(() => admin().asUser('123')).toThrow(
 			expect.objectContaining({ code: errCode('INVALID_OPERATION') })
 		);

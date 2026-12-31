@@ -144,7 +144,7 @@ export function validAnonToken(token: unknown): string | undefined {
 	if (typeof window === 'undefined') {
 		throw new CatalystPostgresError(
 			'INVALID_OPERATION',
-			'anonToken is only supported in the browser. On the server, use admin credentials with asUser() or a user-scoped app.'
+			'anonToken is only supported in the browser. On the server, use admin credentials with asUser() or asAnon(), or a user-scoped app.'
 		);
 	}
 	const parts = typeof token === 'string' ? token.split('.') : [];

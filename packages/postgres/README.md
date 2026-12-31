@@ -11,8 +11,8 @@ const { data } = await pg.from('orders').select();
 // admin credentials only. The plain admin client runs as service_role (bypasses RLS)
 await pg.asUser('74367458236584').from('orders').select();
 
-// admin as the anonymous (anon role) user: leave asUser empty
-await pg.asUser().from('products').select();
+// admin as the anonymous (anon role) user; asUser() without an id is rejected
+await pg.asAnon().from('products').select();
 ```
 
 ## Table API (PostgREST)
@@ -97,6 +97,6 @@ The token is used as is (never refreshed). Restrict what the `anon` role can acc
 
 ## Browser vs Node
 
-- **Classes:** `Postgres` (user, from `postgres.ts`) is exported by the browser entry. The Node entry exports `PostgresAdmin` as `Postgres`; both live in `postgres.ts`. `asUser()` returns a scoped admin client.
-- **Node:** admin credentials work. Without `asUser()` the token has no role, so queries run as `service_role` (full access, RLS bypassed); use `asUser()` for the `anon` role or a specific user; cluster id and domain can come from env.
-- **Browser:** user-only. `asUser` is not part of the browser build (separate `index.browser` entry), there is no `process.env`, so the cluster id and domain come from the `/sdk/init` response. The query domain must allow CORS for your origin.
+- **Classes:** `Postgres` (user, from `postgres.ts`) is exported by the browser entry. The Node entry exports `PostgresAdmin` as `Postgres`; both live in `postgres.ts`. `asUser()` and `asAnon()` return a scoped admin client.
+- **Node:** admin credentials work. Without `asUser()` or `asAnon()` the token has no role, so queries run as `service_role` (full access, RLS bypassed); use `asUser(id)` for a specific user and `asAnon()` for the `anon` role; cluster id and domain can come from env.
+- **Browser:** user-only. `asUser` and `asAnon` are not part of the browser build (separate `index.browser` entry), there is no `process.env`, so the cluster id and domain come from the `/sdk/init` response. The query domain must allow CORS for your origin.

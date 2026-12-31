@@ -2,7 +2,7 @@
 export interface IPostgresOptions {
 	/**
 	 * Pre-issued `anon` role token for visitors without a Catalyst session (e.g. browsers).
-	 * When set, no token is generated and it is used as is; `asUser()` still generates its own.
+	 * When set, no token is generated and it is used as is; `asUser()` and `asAnon()` still generate their own.
 	 */
 	anonToken?: string;
 	/**

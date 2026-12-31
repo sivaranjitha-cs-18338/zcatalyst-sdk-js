@@ -307,7 +307,7 @@ export class Postgres implements Component {
 
 /**
  * Admin-scoped Postgres client. Queries run as `service_role` (full access, RLS bypassed) unless
- * scoped with `asUser()`.
+ * scoped with `asUser()` or `asAnon()`.
  */
 export class PostgresAdmin extends Postgres {
 	readonly #userId?: string;
@@ -326,46 +326,65 @@ export class PostgresAdmin extends Postgres {
 	}
 
 	/**
-	 * Returns a client whose queries run as the given user, or as the anonymous (`anon`) role
-	 * when called with no argument. Admin credentials only.
-	 * @param userId - Id of the user to act as. Omit it for the anonymous user; an empty string is rejected.
+	 * Returns a client whose queries run as the given user (`authenticated` role). Admin
+	 * credentials only. For the anonymous role use `asAnon()`.
+	 * @param userId - Id of the user to act as. Required: a missing, `null` or empty id is rejected.
 	 * @returns A new scoped client. The current client is not modified.
 	 * @throws {CatalystPostgresError} when the id is invalid or the credential is not admin.
 	 *
 	 * @example
 	 * ```ts
 	 * const { data } = await postgres.asUser('74367458236584').from('orders').select();
-	 * const { data: publicRows } = await postgres.asUser().from('products').select();
 	 * ```
 	 */
-	asUser(userId?: string): PostgresAdmin {
-		const anonymous = userId === undefined || userId === null;
-		if (!anonymous) {
-			if (typeof userId !== 'string' || userId === '') {
-				try {
-					isValidInputString(userId, 'user_id', true);
-				} catch (e) {
-					const err = e as { code?: string; message?: string };
-					throw new CatalystPostgresError(
-						err.code ?? 'INVALID_ARGUMENT',
-						err.message ?? ''
-					);
-				}
-			}
-			if (!/^\d+$/.test(userId as string)) {
-				throw new CatalystPostgresError(
-					'INVALID_ARGUMENT',
-					`The value provided for user_id is invalid. A user id must contain digits only (for example '74367458236584'); letters, spaces and special characters are not allowed.`,
-					userId
-				);
+	asUser(userId: string): PostgresAdmin {
+		// a missing id must never widen or narrow the role silently
+		if (userId === undefined || userId === null) {
+			throw new CatalystPostgresError(
+				'INVALID_ARGUMENT',
+				'asUser() requires a user id. Use asAnon() for the anonymous role.',
+				userId
+			);
+		}
+		if (typeof userId !== 'string' || userId === '') {
+			try {
+				isValidInputString(userId, 'user_id', true);
+			} catch (e) {
+				const err = e as { code?: string; message?: string };
+				throw new CatalystPostgresError(err.code ?? 'INVALID_ARGUMENT', err.message ?? '');
 			}
 		}
+		if (!/^\d+$/.test(userId)) {
+			throw new CatalystPostgresError(
+				'INVALID_ARGUMENT',
+				`The value provided for user_id is invalid. A user id must contain digits only (for example '74367458236584'); letters, spaces and special characters are not allowed.`,
+				userId
+			);
+		}
+		return this.#scoped(userId, 'asUser');
+	}
+
+	/**
+	 * Returns a client whose queries run as the anonymous (`anon`) role. Admin credentials only.
+	 * @returns A new scoped client. The current client is not modified.
+	 * @throws {CatalystPostgresError} when the credential is not admin.
+	 *
+	 * @example
+	 * ```ts
+	 * const { data } = await postgres.asAnon().from('products').select();
+	 * ```
+	 */
+	asAnon(): PostgresAdmin {
+		return this.#scoped('anon', 'asAnon');
+	}
+
+	#scoped(userId: string, method: string): PostgresAdmin {
 		if (this.requester.app?.credential?.getCurrentUser() !== CREDENTIAL_USER.admin) {
 			throw new CatalystPostgresError(
 				'INVALID_OPERATION',
-				'asUser() is only available with admin credentials.'
+				`${method}() is only available with admin credentials.`
 			);
 		}
-		return new PostgresAdmin(this.app, this.options, anonymous ? 'anon' : userId);
+		return new PostgresAdmin(this.app, this.options, userId);
 	}
 }
