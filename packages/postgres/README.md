@@ -46,6 +46,8 @@ Stored functions: `await pg.rpc('add_them', { a: 1, b: 2 })`; pass `{ get: true 
 
 Table and function names may use letters of any language, digits, `_` and `$` (not starting with a digit), for example `from('café_t')`. Schema names are limited to ASCII letters.
 
+`rollback()` is not supported by the server yet: it throws `INVALID_OPERATION` and nothing is sent.
+
 ## Writes that are refused
 
 `update()` and `delete()` need a filter that limits the rows. Without one they fail with `INVALID_OPERATION` and nothing is sent. These don't count:

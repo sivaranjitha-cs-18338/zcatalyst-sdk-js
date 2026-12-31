@@ -912,10 +912,17 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 		return this;
 	}
 
-	/** Runs the query and rolls it back (`Prefer: tx=rollback`); useful to test writes. */
+	/**
+	 * Not supported yet: always throws, and the query is not sent. The server ignores a rollback
+	 * request and commits, so a write meant as a trial run would be saved.
+	 * @deprecated Until the server supports rollback.
+	 * @throws {CatalystPostgresError} always, with code `INVALID_OPERATION`.
+	 */
 	rollback(): PostgresQueryBuilder<T> {
-		this.#prefer.tx = 'rollback';
-		return this;
+		throw new CatalystPostgresError(
+			'INVALID_OPERATION',
+			'rollback() is not supported by the server yet, so nothing was run. The server would have ignored it and saved the changes.'
+		);
 	}
 
 	/**

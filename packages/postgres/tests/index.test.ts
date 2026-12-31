@@ -609,8 +609,7 @@ describe('3. Reading rows', () => {
 			['upsert', (q: any) => q.upsert([{ a: 1 }, { a: 2 }])],
 			['update', (q: any) => q.update({ a: 1 }).eq('label', 'dup')],
 			['delete', (q: any) => q.delete().eq('label', 'dup')],
-			['delete + select', (q: any) => q.delete().eq('label', 'dup').select('id')],
-			['delete + rollback', (q: any) => q.delete().eq('label', 'dup').rollback()]
+			['delete + select', (q: any) => q.delete().eq('label', 'dup').select('id')]
 		])('%s asks the server to enforce one row', async (_name, build) => {
 			sendMock.mockRejectedValueOnce(singularError('The result contains 2 rows'));
 			await expect(build(admin().from('qa_dup')).maybeSingle()).rejects.toMatchObject({
@@ -1957,10 +1956,28 @@ describe('17. Response shape and extra builders', () => {
 		expect(lastReq().headers.Accept).toBe('application/geo+json');
 	});
 
-	it('rollback() and maxAffected() set Prefer', async () => {
+	it.each([
+		['select', (q: any) => q.select()],
+		['insert', (q: any) => q.insert({ a: 1 })],
+		['upsert', (q: any) => q.upsert({ a: 1 })],
+		['update', (q: any) => q.update({ a: 1 }).eq('id', 1)],
+		['delete', (q: any) => q.delete().eq('id', 1)]
+	])('rollback() throws on %s and sends nothing', (_name, build) => {
+		expect(() => build(admin().from('t')).rollback()).toThrow(
+			expect.objectContaining({ code: errCode('INVALID_OPERATION') })
+		);
+		expect(() => build(admin().from('t')).rollback()).toThrow('nothing was run');
+		expect(sendMock).not.toHaveBeenCalled();
+	});
+
+	it('rollback() throws on rpc() and sends nothing', () => {
+		expect(() => admin().rpc('f').rollback()).toThrow('nothing was run');
+		expect(sendMock).not.toHaveBeenCalled();
+	});
+
+	it('maxAffected() sets Prefer', async () => {
 		sendMock.mockResolvedValueOnce(httpResp(''));
-		await admin().from('t').delete().eq('id', 1).maxAffected(1).rollback();
-		expect(lastReq().headers.Prefer).toContain('tx=rollback');
+		await admin().from('t').delete().eq('id', 1).maxAffected(1);
 		expect(lastReq().headers.Prefer).toContain('handling=strict');
 		expect(lastReq().headers.Prefer).toContain('max-affected=1');
 		expect(() => admin().from('t').select().maxAffected(1)).toThrow(CatalystPostgresError);
