@@ -12,6 +12,7 @@ import {
 	PostgresCountType,
 	PostgresFilterOperator,
 	PostgresFilterValue,
+	PostgresFullTextOperator,
 	PostgresReturning,
 	PostgresRowInput,
 	PostgresRowsInput
@@ -48,8 +49,9 @@ type FilterValue = PostgresFilterValue;
 // Characters that must be double-quoted inside PostgREST lists/values
 const RESERVED = /[,.:(){}"\\\s]/;
 
-// PostgREST operator, optionally negated or modified, e.g. `eq`, `not.in`, `like(any)`
-const OPERATOR = /^(not\.)?[a-z]+(\((any|all)\))?$/;
+// PostgREST operator, optionally negated or modified, e.g. `eq`, `not.in`, `like(any)`; the full-text
+// operators take a text search configuration instead, e.g. `fts(english)`
+const OPERATOR = /^(not\.)?([a-z]+(\((any|all)\))?|(fts|plfts|phfts|wfts)\([\w$]+\))$/;
 
 function invalid(message: string, value?: unknown): CatalystPostgresError {
 	return new CatalystPostgresError('INVALID_ARGUMENT', message, value);
@@ -626,7 +628,9 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 			| PostgresFilterOperator
 			| `not.${PostgresFilterOperator}`
 			| `${'like' | 'ilike'}(${'any' | 'all'})`
-			| `not.${'like' | 'ilike'}(${'any' | 'all'})`,
+			| `not.${'like' | 'ilike'}(${'any' | 'all'})`
+			| PostgresFullTextOperator
+			| `not.${PostgresFullTextOperator}`,
 		value: FilterValue
 	): PostgresQueryBuilder<T> {
 		assertColumn(column);
@@ -798,7 +802,7 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 	/** Negates a filter, e.g. `not('age', 'lt', 18)`. */
 	not(
 		column: string,
-		operator: PostgresFilterOperator,
+		operator: PostgresFilterOperator | PostgresFullTextOperator,
 		value: FilterValue
 	): PostgresQueryBuilder<T> {
 		return this.filter(column, `not.${operator}`, value);

@@ -279,6 +279,32 @@ describe('2. Configuration', () => {
 	});
 });
 
+describe('Full-text operators with a configuration', () => {
+	const operators = ['fts', 'plfts', 'phfts', 'wfts'] as const;
+
+	it.each(operators)('filter() and not() send %s(english)', async (op) => {
+		await admin()
+			.from('t')
+			.select()
+			.filter('body', `${op}(english)`, 'cat')
+			.not('title', `${op}(simple)`, 'dog');
+		expect(queryOf(lastReq()).get('body')).toBe(`${op}(english).cat`);
+		expect(queryOf(lastReq()).get('title')).toBe(`not.${op}(simple).dog`);
+	});
+
+	it.each(['eq(english)', 'fts()', 'fts(a).b', 'fts(a)x', 'fts(a b)', 'fts(any)(all)'])(
+		'filter() still rejects %s',
+		(operator) => {
+			expect(() =>
+				admin()
+					.from('t')
+					.select()
+					.filter('body', operator as never, 'x')
+			).toThrow(expect.objectContaining({ code: errCode('INVALID_ARGUMENT') }));
+		}
+	);
+});
+
 // ---------------------------------------------------------------------------
 // 3. Reading rows
 // ---------------------------------------------------------------------------

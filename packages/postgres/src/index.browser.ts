@@ -25,6 +25,7 @@ export type {
 	PostgresCountType,
 	PostgresFilterOperator,
 	PostgresFilterValue,
+	PostgresFullTextOperator,
 	PostgresReturning,
 	PostgresRowInput,
 	PostgresRowsInput,

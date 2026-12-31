@@ -79,6 +79,9 @@ export type PostgresFilterOperator =
 	| 'nxl'
 	| 'adj';
 
+/** A full-text operator with its text search configuration, e.g. `fts(english)`. */
+export type PostgresFullTextOperator = `${'fts' | 'plfts' | 'phfts' | 'wfts'}(${string})`;
+
 /** A value accepted by the filter methods (`eq`, `in`, `contains`, `match`, ...). */
 export type PostgresFilterValue =
 	string | number | bigint | boolean | Date | null | Array<unknown> | Record<string, unknown>;
