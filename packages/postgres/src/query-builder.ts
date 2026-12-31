@@ -46,6 +46,9 @@ export type PostgresExecutor = (request: IPostgresTableRequest) => Promise<IRawP
 
 type FilterValue = PostgresFilterValue;
 
+// A table or function name: letters of any language, digits, `_` and `$`, not starting with a digit
+const NAME = /^[\p{L}_][\p{L}\p{M}\p{N}_$]*$/u;
+
 // Characters that must be double-quoted inside PostgREST lists/values
 const RESERVED = /[,.:(){}"\\\s]/;
 
@@ -389,7 +392,7 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 		rpc?: IPostgresRpcInit,
 		schema?: string
 	) {
-		if (typeof table !== 'string' || !/^[A-Za-z_][A-Za-z0-9_$]*$/.test(table)) {
+		if (typeof table !== 'string' || !NAME.test(table)) {
 			throw new CatalystPostgresError(
 				'INVALID_ARGUMENT',
 				rpc
@@ -402,7 +405,7 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 		if (rpc) {
 			this.#initRpc(table, rpc);
 		} else {
-			this.#table = table;
+			this.#table = encodeURI(table);
 		}
 	}
 
@@ -415,7 +418,7 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 			);
 		}
 		this.#rpc = true;
-		this.#table = `rpc/${fn}`;
+		this.#table = `rpc/${encodeURI(fn)}`;
 		const hasObjectArg = Object.values(args).some(
 			(v) =>
 				v !== null &&

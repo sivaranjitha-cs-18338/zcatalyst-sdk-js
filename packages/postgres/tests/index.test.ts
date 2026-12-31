@@ -1412,7 +1412,15 @@ describe('10. Stored functions (rpc)', () => {
 		});
 	});
 
-	it.each(['a/b', '1fn', 'bad name', ''])('rejects function name "%s"', (name) => {
+	it.each([
+		['qa_añadir', 'qa_a%C3%B1adir'],
+		['合計', '%E5%90%88%E8%A8%88']
+	])('accepts the function name "%s" and percent-encodes it', async (name, encoded) => {
+		await admin().rpc(name);
+		expect(lastReq().url).toBe(`https://pg.example.com/rpc/${encoded}`);
+	});
+
+	it.each(['a/b', '1fn', 'bad name', '', '..'])('rejects function name "%s"', (name) => {
 		expect(() => admin().rpc(name)).toThrow(
 			expect.objectContaining({ code: errCode('INVALID_ARGUMENT') })
 		);
@@ -1715,11 +1723,24 @@ describe('14. TypeScript row types', () => {
 
 describe('15. Error handling', () => {
 	describe('INVALID_ARGUMENT', () => {
-		it.each(['a/b', '1table', 'bad name', ''])('rejects table name "%s"', (name) => {
-			expect(() => admin().from(name)).toThrow(
-				expect.objectContaining({ code: errCode('INVALID_ARGUMENT') })
-			);
+		it.each([
+			['café_t', 'caf%C3%A9_t'],
+			// the same letter written as `e` and a combining accent
+			['cafe\u0301', 'cafe%CC%81'],
+			['Straße$1', 'Stra%C3%9Fe$1']
+		])('accepts the table name "%s" and percent-encodes it', async (name, encoded) => {
+			await admin().from(name).select();
+			expect(lastReq().url).toBe(`https://pg.example.com/${encoded}?select=*`);
 		});
+
+		it.each(['a/b', '1table', 'bad name', '', '.', '..', 'a.b', 'a%2Fb', 'é?x'])(
+			'rejects table name "%s"',
+			(name) => {
+				expect(() => admin().from(name)).toThrow(
+					expect.objectContaining({ code: errCode('INVALID_ARGUMENT') })
+				);
+			}
+		);
 
 		it('rejects an invalid instance id', async () => {
 			await expect(admin({ instanceId: 'bad id!' }).from('t').select()).rejects.toMatchObject(
