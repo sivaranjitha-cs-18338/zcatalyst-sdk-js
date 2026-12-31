@@ -926,8 +926,9 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 	/**
 	 * Returns at most one row: the object, or `null` data when no row matches.
 	 * Fails with `MULTIPLE_ROWS` when more than one row matches.
-	 * On `from()` the server enforces this and rolls back an insert, update, upsert or delete
-	 * (not together with `csv()`, `geojson()` or a HEAD request).
+	 * On `from()` the server enforces this and rolls back an insert, update, upsert or delete.
+	 * For that reason a write refuses it together with `csv()` or `geojson()`; on a read those
+	 * formats are returned unchecked.
 	 * On `rpc()` the result is checked after the call, so the function's writes are not rolled back.
 	 */
 	maybeSingle(): PostgresQueryBuilder<T> {
@@ -952,6 +953,13 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 				`${this.#method === 'PATCH' ? 'update' : 'delete'}() requires at least one filter on the table being written; filters on embedded tables do not limit a write. Neither does a filter on an empty list or object, a pattern that matches everything, or an or() containing one.`
 			);
 		}
+		// the server can only limit a write to one row when asked for a single object, not CSV or GeoJSON
+		if (this.#maybeSingle && !this.#single && this.#isMutation && this.#headers.Accept) {
+			throw new CatalystPostgresError(
+				'INVALID_OPERATION',
+				'maybeSingle() cannot be used with csv() or geojson() on insert, upsert, update or delete: a write of several rows could not be rolled back.'
+			);
+		}
 		const headers = { ...this.#headers };
 		const prefer = Object.entries(this.#prefer).map(([k, v]) => `${k}=${v}`);
 		if (prefer.length) {
@@ -966,9 +974,14 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 			] = this.#schema;
 		}
 		// Not for rpc(): the server would roll back a function that writes and returns no rows.
-		// Also keeps the csv()/geojson() format; HEAD has no body to read the row count from.
+		// Also keeps the csv()/geojson() format on reads. A HEAD read has no body to read the row
+		// count from; a write with `head` is still a PATCH, POST or DELETE, so it is checked.
 		const atMostOne =
-			this.#maybeSingle && !this.#single && !this.#rpc && !this.#head && !headers.Accept;
+			this.#maybeSingle &&
+			!this.#single &&
+			!this.#rpc &&
+			(!this.#head || this.#isMutation) &&
+			!headers.Accept;
 		if (this.#single || atMostOne) {
 			headers.Accept = 'application/vnd.pgrst.object+json';
 		}

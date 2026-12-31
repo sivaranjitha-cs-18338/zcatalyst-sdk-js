@@ -2518,3 +2518,47 @@ describe('local token server and redirects (SD24)', () => {
 		expect(sendMock.mock.calls.map(([req]) => req.noRedirect)).toEqual([true, true, true]);
 	});
 });
+
+describe('maybeSingle() on a write with another response format (112860315)', () => {
+	const request = jest.fn();
+	const from = () => new PostgresQueryBuilder(request, 't');
+	const writes: Array<[string, () => any]> = [
+		['insert', () => from().insert([{ a: 1 }, { a: 2 }])],
+		['upsert', () => from().upsert([{ a: 1 }, { a: 2 }])],
+		['update', () => from().update({ a: 1 }).gt('id', 0)],
+		['delete', () => from().delete().gt('id', 0)]
+	];
+
+	beforeEach(() => request.mockReset());
+
+	it.each(writes)('refuses csv() and geojson() on %s and sends nothing', async (_name, write) => {
+		for (const query of [
+			write().select().csv().maybeSingle(),
+			write().select().maybeSingle().csv(),
+			write().select().geojson().maybeSingle()
+		]) {
+			await expect(Promise.resolve(query)).rejects.toMatchObject({
+				code: 'app/INVALID_OPERATION'
+			});
+		}
+		expect(request).not.toHaveBeenCalled();
+	});
+
+	it.each(writes)('asks for a single object on %s with head', async (_name, write) => {
+		request.mockResolvedValue({ statusCode: 200, headers: {}, data: '{"id":1}' });
+		const res = await write().select('id', { head: true }).maybeSingle();
+		expect(request.mock.calls[0][0].headers.Accept).toBe('application/vnd.pgrst.object+json');
+		expect(request.mock.calls[0][0].method).not.toBe('HEAD');
+		expect(res.data).toBeNull();
+	});
+
+	it('still returns csv from a read and from a write without maybeSingle()', async () => {
+		request.mockResolvedValue({ statusCode: 200, headers: {}, data: 'id\n1' });
+		for (const query of [
+			from().select().csv().maybeSingle(),
+			from().delete().eq('id', 1).select().csv()
+		]) {
+			expect((await query).data).toBe('id\n1');
+		}
+	});
+});
