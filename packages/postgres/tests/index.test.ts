@@ -2711,3 +2711,119 @@ describe('caller supplied columns are quoted (113007114)', () => {
 		expect(await sent(write(['a"b', 'c\\d', 'e f']))).toBe('"a\\"b","c\\\\d","e f"');
 	});
 });
+
+// ---------------------------------------------------------------------------
+// Browser: the cached token belongs to one sign-in
+// ---------------------------------------------------------------------------
+
+describe('browser sign-in changes', () => {
+	let cookie = '';
+	let protocol: string | undefined;
+	let issued = 0;
+	const globals = global as unknown as Record<string, unknown>;
+
+	const tokenRequests = () => allReqs().filter((r) => r.path?.endsWith('/token')).length;
+	const bearerSent = () => lastReq().headers.Authorization;
+
+	beforeEach(() => {
+		hasApp = false;
+		cookie = 'ZD_CSRF_TOKEN=a';
+		protocol = undefined;
+		issued = 0;
+		globals.document = {
+			get cookie() {
+				return cookie;
+			}
+		};
+		globals.sessionStorage = {
+			getItem: (key: string) => (key === 'AUTH_PROTOCOL' ? (protocol ?? null) : null)
+		};
+		sendMock.mockImplementation(async (req: { path?: string }) =>
+			req.path?.endsWith('/token') ? tokenResp(`jwt-${++issued}`) : rowsResp
+		);
+	});
+
+	afterEach(() => {
+		hasApp = true;
+		delete globals.document;
+		delete globals.sessionStorage;
+	});
+
+	it('reuses the token while the sign-in is unchanged', async () => {
+		const pg = user();
+		await pg.from('t').select();
+		await pg.from('t').select();
+		expect(tokenRequests()).toBe(1);
+	});
+
+	it.each([
+		['ZcrfTokenProtocol', 'ZD_CSRF_TOKEN'],
+		['JwtTokenProtocol', 'JWT_AUTH']
+	])('%s: requests a new token when the cookie changes or goes away', async (name, key) => {
+		protocol = name;
+		cookie = `${key}=a`;
+		const pg = user();
+		await pg.from('t').select();
+		cookie = `${key}=b`;
+		await pg.from('t').select();
+		expect(bearerSent()).toBe(bearer('jwt-2'));
+		cookie = '';
+		await pg.from('t').select();
+		expect(tokenRequests()).toBe(3);
+	});
+
+	it.each([
+		['iamcsr gets a new value', 'iamcsr=2; _z_identity=x'],
+		['_z_identity goes away', 'iamcsr=1']
+	])('requests a new token after a sign-out that keeps the CSRF cookie: %s', async (_, left) => {
+		cookie = 'ZD_CSRF_TOKEN=a; iamcsr=1; _z_identity=x';
+		const pg = user();
+		await pg.from('t').select();
+		cookie = `ZD_CSRF_TOKEN=a; ${left}`;
+		await pg.from('t').select();
+		expect(tokenRequests()).toBe(2);
+	});
+
+	it('OAuth: requests a new token when the stored access token changes or is cleared', async () => {
+		protocol = 'OAuthTokenProtocol';
+		let stored: string | undefined = 'a';
+		const read = jest
+			.spyOn(require('@zcatalyst/auth-client'), 'getOAuthTokenFromIDB')
+			.mockImplementation(async () => (stored ? { token: stored, exp: 0 } : null));
+		const pg = user();
+		await pg.from('t').select();
+		await pg.from('t').select();
+		expect(tokenRequests()).toBe(1);
+		stored = 'b';
+		await pg.from('t').select();
+		stored = undefined;
+		await pg.from('t').select();
+		expect(tokenRequests()).toBe(3);
+		read.mockRestore();
+	});
+
+	it('does not give a request still in flight to the next user', async () => {
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => (release = resolve));
+		sendMock.mockImplementation(async (req: { path?: string }) => {
+			if (!req.path?.endsWith('/token')) {
+				return rowsResp;
+			}
+			const token = `jwt-${++issued}`;
+			await gate;
+			return tokenResp(token);
+		});
+		const pg = user();
+		const first = Promise.resolve(pg.from('t').select());
+		await new Promise((resolve) => setImmediate(resolve));
+		cookie = 'ZD_CSRF_TOKEN=b';
+		const second = Promise.resolve(pg.from('t').select());
+		await new Promise((resolve) => setImmediate(resolve));
+		release();
+		await Promise.all([first, second]);
+		expect(tokenRequests()).toBe(2);
+		await pg.from('t').select();
+		expect(bearerSent()).toBe(bearer('jwt-2'));
+		expect(tokenRequests()).toBe(2);
+	});
+});

@@ -1,3 +1,11 @@
+import {
+	Auth_Protocol,
+	ConfigStore,
+	CSRF_TOKEN_KEY,
+	getOAuthTokenFromIDB,
+	getToken,
+	JWT_COOKIE_PREFIX
+} from '@zcatalyst/auth-client';
 import { Handler, IRequestConfig, RequestType } from '@zcatalyst/transport';
 import { CatalystService, CONSTANTS, getServicePath } from '@zcatalyst/utils';
 
@@ -17,6 +25,29 @@ export type TokenScope =
 interface ICachedToken {
 	token: string;
 	expiresAt: number;
+	credential?: string;
+}
+
+// The CSRF cookie survives a sign-out. These IAM cookies do not stay as they were: `iamcsr` gets a
+// new value and `_z_identity` is there only while signed in.
+const SESSION_COOKIES = [CSRF_TOKEN_KEY, 'iamcsr', '_z_identity'];
+
+/**
+ * Browser only: identifies the sign-in the transport would send now, so a token is never reused
+ * after a sign-out or for another user. Kept in memory only, never logged.
+ */
+async function browserCredential(): Promise<string> {
+	const protocol = ConfigStore.get('AUTH_PROTOCOL');
+	let value: string | undefined;
+	if (protocol === Auth_Protocol.OAuthTokenProtocol) {
+		value = (await getOAuthTokenFromIDB().catch(() => null))?.token;
+	} else if (protocol === Auth_Protocol.JwtTokenProtocol) {
+		value = getToken(JWT_COOKIE_PREFIX);
+	} else {
+		// the cookies themselves: the copy in ConfigStore outlives a sign-out
+		value = SESSION_COOKIES.map((name) => getToken(name)).join(';');
+	}
+	return `${protocol}:${value ?? ''}`;
 }
 
 /** Internal: fetches and caches the Postgres JWT for the current user or a given user. */
@@ -26,7 +57,7 @@ export class TokenManager {
 	#getInstanceId: () => string | undefined;
 	#scope: TokenScope;
 	#cached?: ICachedToken;
-	#inflight?: Promise<string>;
+	#inflight?: { credential?: string; token: Promise<string> };
 
 	constructor(
 		requester: Handler,
@@ -50,19 +81,33 @@ export class TokenManager {
 		if (this.#scope.kind === 'user' && this.#scope.staticToken) {
 			return this.#scope.staticToken;
 		}
+		// server-side the credential comes with `app`, which this client is bound to
+		const credential =
+			this.#scope.kind === 'user' && typeof document !== 'undefined'
+				? await browserCredential()
+				: undefined;
 		if (
 			!forceRefresh &&
 			this.#cached &&
+			this.#cached.credential === credential &&
 			this.#cached.expiresAt - EXPIRY_BUFFER_MS > Date.now()
 		) {
 			return this.#cached.token;
 		}
-		if (!this.#inflight) {
-			this.#inflight = this.#generateToken().finally(() => {
-				this.#inflight = undefined;
-			});
+		if (this.#inflight && this.#inflight.credential === credential) {
+			return this.#inflight.token;
 		}
-		return this.#inflight;
+		const inflight = {
+			credential,
+			token: this.#generateToken(credential).finally(() => {
+				// a request for a newer sign-in may have replaced this one
+				if (this.#inflight === inflight) {
+					this.#inflight = undefined;
+				}
+			})
+		};
+		this.#inflight = inflight;
+		return inflight.token;
 	}
 
 	/**
@@ -91,7 +136,7 @@ export class TokenManager {
 		};
 	}
 
-	async #generateToken(): Promise<string> {
+	async #generateToken(credential?: string): Promise<string> {
 		const clusterId = this.#getClusterId();
 		const instanceId = this.#getInstanceId();
 		// instance-level token when an instance id is configured, else the cluster-level token
@@ -151,6 +196,7 @@ export class TokenManager {
 		const expiresAt = Number(payload?.expires_at);
 		this.#cached = {
 			token,
+			credential,
 			expiresAt:
 				Number.isFinite(expiresAt) && expiresAt > 0
 					? expiresAt
