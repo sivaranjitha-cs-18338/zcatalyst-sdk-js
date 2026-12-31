@@ -36,6 +36,8 @@ await pg.from('people').update({ category: 'child' }).lt('age', 13);
 await pg.from('people').delete().eq('id', 1);
 ```
 
+`head: true` cannot be undone: a later `select()` on the same query only replaces the columns, so no rows come back.
+
 Filters: `eq neq gt gte lt lte like ilike is isDistinct in regexMatch regexIMatch contains containedBy overlaps textSearch match not or filter`. A `null` value is refused (`INVALID_ARGUMENT`) by every filter except `is`, and inside `in` lists: use `is(column, null)` or `not(column, 'is', null)`.
 The full-text operators of `filter` and `not` may name a text search configuration: `filter('body', 'wfts(english)', 'cat or dog')`.
 Modifiers: `order limit range single maybeSingle` (`maybeSingle` returns `null` data for no row and fails with `MULTIPLE_ROWS` for more than one).

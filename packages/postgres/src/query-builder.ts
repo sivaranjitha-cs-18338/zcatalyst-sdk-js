@@ -466,7 +466,8 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 	 * @param columns - Comma separated columns; supports aliases and JSON paths. Whitespace outside double
 	 * quotes is removed. Default `*`.
 	 * @param options.count - Row count algorithm; the total is returned in `count`.
-	 * @param options.head - Sends a HEAD request, so only `count` and `status` are returned.
+	 * @param options.head - Sends a HEAD request, so only `count` and `status` are returned. It cannot be
+	 * undone: a later `select()` on the same query only replaces the columns.
 	 *
 	 * @example
 	 * ```ts
@@ -487,7 +488,8 @@ export class PostgresQueryBuilder<T = Record<string, unknown>> implements Promis
 				this.#method = 'HEAD';
 			}
 		} else if (!this.#isMutation) {
-			this.#method = options.head ? 'HEAD' : 'GET';
+			// `head` sticks: a later select() replaces the columns but still returns no rows
+			this.#method = this.#head || options.head ? 'HEAD' : 'GET';
 		} else {
 			this.#prefer.return = 'representation';
 		}

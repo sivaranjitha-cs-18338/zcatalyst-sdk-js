@@ -545,6 +545,17 @@ describe('3. Reading rows', () => {
 		expect((await admin().from('people').select('*', { count: 'exact' })).count).toBe(7);
 	});
 
+	it('head sticks: a later select() replaces the columns and still sends HEAD', async () => {
+		sendMock.mockResolvedValueOnce(httpResp('', { headers: { 'content-range': '0-2/3' } }));
+		const res = await admin()
+			.from('people')
+			.select('*', { count: 'exact', head: true })
+			.select('id,name');
+		expect(lastReq().method).toBe('HEAD');
+		expect(queryOf(lastReq()).get('select')).toBe('id,name');
+		expect(res).toMatchObject({ data: null, count: 3 });
+	});
+
 	it('head: true sends HEAD and returns the count without rows', async () => {
 		sendMock.mockResolvedValueOnce(httpResp('', { headers: { 'content-range': '*/42' } }));
 		const res = await admin().from('people').select('*', { count: 'exact', head: true });
