@@ -1448,13 +1448,21 @@ describe('10. Stored functions (rpc)', () => {
 // ---------------------------------------------------------------------------
 
 describe('11. Admin: acting as a user', () => {
-	it('default admin client requests a token with no role parameters', async () => {
+	it('default admin client requests a "service_role" token', async () => {
 		queueToken();
 		await admin().from('t').select();
 		expect(sendMock.mock.calls[0][0]).toMatchObject({
 			user: 'admin',
-			path: '/postgres/c1/token'
+			path: '/postgres/c1/token',
+			data: { role: 'service_role' }
 		});
+	});
+
+	it('requests an "authenticated" token when the app holds a user credential', async () => {
+		adminUser = false;
+		queueToken();
+		await admin().from('t').select();
+		expect(sendMock.mock.calls[0][0].data).toEqual({ role: 'authenticated' });
 	});
 
 	it('asUser(id) requests an "authenticated" token for that user', async () => {
@@ -1475,7 +1483,7 @@ describe('11. Admin: acting as a user', () => {
 
 		queueToken();
 		await pg.from('t').select();
-		expect(sendMock.mock.calls[0][0].data).toBeUndefined();
+		expect(sendMock.mock.calls[0][0].data).toEqual({ role: 'service_role' });
 	});
 
 	it('asAnon() acts as the anonymous role', async () => {
@@ -2570,7 +2578,7 @@ describe('local token server and redirects (SD24)', () => {
 		expect(req.headers).toEqual({});
 		expect(req.origin).toBeUndefined();
 		expect(req.path).toBeUndefined();
-		expect(req.data).toBeUndefined();
+		expect(req.data).toEqual({ role: 'service_role' });
 	});
 
 	it('sends only role, user_id and the org header for asUser()', async () => {

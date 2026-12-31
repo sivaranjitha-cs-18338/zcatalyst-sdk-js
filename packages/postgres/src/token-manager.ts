@@ -108,16 +108,22 @@ export class TokenManager {
 				type: RequestType.JSON
 			};
 		} else {
+			// always name the role: a token requested without one is for `anon`
+			const ownRole =
+				this.#requester.app?.credential?.getCurrentUser() === CREDENTIAL_USER.user
+					? 'authenticated'
+					: 'service_role';
 			const body =
 				scope.userId === 'anon'
 					? { role: 'anon' }
 					: scope.userId
 						? { role: 'authenticated', user_id: scope.userId }
-						: undefined;
+						: { role: ownRole };
 			request = {
 				path: tokenPath,
 				user: CREDENTIAL_USER.admin,
-				...(body ? { data: body, type: RequestType.JSON } : {})
+				data: body,
+				type: RequestType.JSON
 			};
 		}
 		request = {

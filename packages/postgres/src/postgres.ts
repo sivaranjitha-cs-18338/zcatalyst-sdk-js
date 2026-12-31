@@ -306,8 +306,9 @@ export class Postgres implements Component {
 }
 
 /**
- * Admin-scoped Postgres client. Queries run as `service_role` (full access, RLS bypassed) unless
- * scoped with `asUser()` or `asAnon()`.
+ * Server-side Postgres client. With admin credentials, queries run as `service_role` (full access,
+ * RLS bypassed) unless scoped with `asUser()` or `asAnon()`. With an app holding a user's credential,
+ * they run as `authenticated`.
  */
 export class PostgresAdmin extends Postgres {
 	readonly #userId?: string;
