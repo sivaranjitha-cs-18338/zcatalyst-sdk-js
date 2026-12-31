@@ -321,7 +321,12 @@ function matchedNoRows(e: unknown): boolean {
 	return Number(rows) === 0;
 }
 
-/** Joins the `columns` option; it must be an array of column names, not a comma separated string. */
+/** Double quoted, so a name holding a comma or a quote stays one column in `columns=`. */
+function quotedNames(names: Array<string>): string {
+	return names.map((name) => `"${name.replace(/[\\"]/g, '\\$&')}"`).join(',');
+}
+
+/** The `columns` option; it must be an array of column names, not a comma separated string. */
 function columnList(columns: unknown): string {
 	if (!Array.isArray(columns) || columns.some((c) => typeof c !== 'string' || c.trim() === '')) {
 		throw invalid(
@@ -329,7 +334,7 @@ function columnList(columns: unknown): string {
 			columns
 		);
 	}
-	return columns.join(',');
+	return quotedNames(columns);
 }
 
 /** Unique, double-quoted keys of a bulk payload (PostgREST `columns=`). */
@@ -339,9 +344,7 @@ function payloadColumns(values: unknown): string | undefined {
 	}
 	const keys = new Set<string>();
 	values.forEach((row) => Object.keys(row as object).forEach((k) => keys.add(k)));
-	return keys.size
-		? [...keys].map((k) => `"${k.replace(/[\\"]/g, '\\$&')}"`).join(',')
-		: undefined;
+	return keys.size ? quotedNames([...keys]) : undefined;
 }
 
 function assertNonNegativeInt(value: unknown, name: string): void {

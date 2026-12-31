@@ -931,7 +931,7 @@ describe('6. Insert', () => {
 		await admin()
 			.from('people')
 			.insert([{ name: 'a' }], { columns: ['name', 'age'] });
-		expect(queryOf(lastReq()).get('columns')).toBe('name,age');
+		expect(queryOf(lastReq()).get('columns')).toBe('"name","age"');
 	});
 
 	it('count option is sent in Prefer and parsed from Content-Range', async () => {
@@ -2039,7 +2039,7 @@ describe('20. Bulk upsert with defaultToNull false', () => {
 
 	it('lets upsert override columns', async () => {
 		const p = await run((q) => q.upsert([{ id: 1, a: 'x' }], { columns: ['id', 'a'] }));
-		expect(p.get('columns')).toBe('id,a');
+		expect(p.get('columns')).toBe('"id","a"');
 	});
 });
 
@@ -2560,5 +2560,21 @@ describe('maybeSingle() on a write with another response format (112860315)', ()
 		]) {
 			expect((await query).data).toBe('id\n1');
 		}
+	});
+});
+
+describe('caller supplied columns are quoted (113007114)', () => {
+	const sent = async (write: (q: any) => any) => {
+		const request = jest.fn().mockResolvedValue({ statusCode: 201, headers: {}, data: '' });
+		await write(new PostgresQueryBuilder(request, 't'));
+		return new URLSearchParams(request.mock.calls[0][0].query).get('columns');
+	};
+
+	it.each([
+		['insert', (columns: Array<string>) => (q: any) => q.insert({ id: 1 }, { columns })],
+		['upsert', (columns: Array<string>) => (q: any) => q.upsert({ id: 1 }, { columns })]
+	])('keeps each name one column on %s', async (_name, write) => {
+		expect(await sent(write(['id', 'note,tags']))).toBe('"id","note,tags"');
+		expect(await sent(write(['a"b', 'c\\d', 'e f']))).toBe('"a\\"b","c\\\\d","e f"');
 	});
 });
